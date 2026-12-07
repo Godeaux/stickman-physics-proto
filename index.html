@@ -146,9 +146,9 @@ function applyProceduralPose(dt) {
   const goalVel = moving ? ix * CFG.walkSpeed : 0;
   // Accelerate firmly, but brake softly — that's what produces the coast.
   const k = moving ? CFG.moveStiffness : CFG.brakeStiffness;
-  const c = moving ? CFG.moveDamping   : CFG.brakeDamping;
+  const damp = moving ? CFG.moveDamping : CFG.brakeDamping;
   velAccel += (goalVel - moveVel) * k * dt;
-  velAccel -= velAccel * c * dt;
+  velAccel -= velAccel * damp * dt;
   moveVel  += velAccel * dt;
 
   let nextX = targetX + moveVel * dt;
