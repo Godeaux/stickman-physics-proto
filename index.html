@@ -35,12 +35,13 @@
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.10</span>
+    <span id="ver">v2.12</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
     <summary>Tuning — live knobs</summary>
     <div id="knobs"></div>
+    <button id="defaults">Reset defaults</button>
   </details>
   <canvas id="c"></canvas>
 </div>
@@ -121,8 +122,9 @@ const SCALE=5;
 const CFG={
   gravity:0.05, damping:0.99, headForce:-2, hipForce:-0.65, footForce:1.5,
   ragdollGravity:0.6, groundY:0,
-  gaitSpeed:0.7, stepInterval:0.9, stride:25, lift:0, footK:0.4,
-  armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.5, flailHip:1, footSmooth:0.3,
+  gaitSpeed:0.7, stepInterval:0.9, stride:25, lift:11, footK:1,
+  armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.5, flailHip:1, footSmooth:0,
+  swingForce:0.5, // fraction of footForce while a foot is in its swing phase
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6,
 };
@@ -161,7 +163,7 @@ function makeActor(kind,classId,cx,cy,enemyKind){
     speed:kind==='player'?C.stats.walkSpeed:(E?E.speed:40),
     range:C.stats.range,attackImpulse:C.stats.attackImpulse,cooldownMax:C.stats.cooldown,
     cd:0,targetX:cx,alive:true,ragdoll:false,
-    brainX:0,wp:0,lp:0,wt:0,sf:{},
+    brainX:0,wp:0,lp:0,wt:0,sf:{},moving:false,
   };
 }
 
@@ -196,7 +198,13 @@ function integrate(a,isRagdoll){
       f=CFG.gravity*SCALE;
       if(i===0) f+=CFG.headForce*SCALE;
       else if(i===2) f+=CFG.hipForce*SCALE;
-      else if(i===9||i===10) f+=CFG.footForce*SCALE;
+      else if(i===9||i===10){
+        // Reduce the downward force while a foot is swinging. Holding full
+        // footForce under a lifted foot makes the ground/lift fight each other;
+        // easing it for the whole swing keeps the lift visual without the jerk.
+        const ph=Math.cos(a.lp||0), fwd=i===9?ph:-ph;
+        f+=CFG.footForce*SCALE*(a.moving&&fwd>0?CFG.swingForce:1);
+      }
     }
     const vx=p.x-p.px, vy=p.y-p.py+f;
     p.px=p.x;p.py=p.y;
@@ -238,7 +246,8 @@ function nearestEnemy(a){
 
 // Source-style movement: small joint impulses. No whole-body translation.
 function moveActor(a,dir,dt){
-  if(Math.abs(dir)<0.08)return;
+  a.moving=Math.abs(dir)>=0.08;
+  if(!a.moving)return;
   const mv=dir*a.speed*dt*CFG.gaitSpeed;
   for(const p of a.pts){p.x+=mv;p.px+=mv;}
   a.lp=(a.lp||0)+dt*Math.abs(dir)*(Math.PI*2/CFG.stepInterval);
@@ -418,6 +427,7 @@ function trackDebug(){
     ['legPh',(player.lp%(2*Math.PI)).toFixed(2),''],
     ['flailT',(player.wt||0).toFixed(2),''],
     ['footSmooth',CFG.footSmooth.toFixed(2),''],
+    ['swingForce',CFG.swingForce.toFixed(2),''],
   ];
 }
 function drawDebug(){
@@ -492,7 +502,7 @@ window.addEventListener('resize',()=>{resize();});
       ['gaitSpeed',0.3,1.2,0.05],['stepInterval',0.1,1,0.05],['stride',0,30,1],['lift',0,20,1],
       ['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armFollow',0.02,0.3,0.01],
       ['flailForce',0,20,1],['flailInterval',0.1,1,0.05],['flailHip',0,3,0.5],
-      ['footSmooth',0,0.95,0.05],
+      ['footSmooth',0,0.95,0.05],['swingForce',0,1,0.05],
       ['standoff',20,80,1],['actorSep',10,60,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
       ['contactDamage',0,20,1],['impulseScale',1,8,0.5],['jerkThreshold',2,10,0.5],
     ]],
@@ -511,6 +521,11 @@ window.addEventListener('resize',()=>{resize();});
       row.append(label,input,out);host.appendChild(row);rows.push([key,input,out]);
     }
   }
+  document.getElementById('defaults').onclick=()=>{
+    for(const [key,input,out] of rows){
+      CFG[key]=initial[key];input.value=initial[key];out.textContent=fmt(initial[key]);
+    }
+  };
 })();
 
 resize();reset();spawnEnemy('grunt');requestAnimationFrame(frame);
