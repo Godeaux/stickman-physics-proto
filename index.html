@@ -34,7 +34,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">v1</span>
+    <span id="ver">v1 · r5</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -73,8 +73,10 @@ const MODES = {
   punch: {label:'punch', handRest:6, handK:0, projectile:null,
     impulse(a,nx,ny,fired){
       if(!fired) return;
-      a.pts[5].x += nx*a.attackImpulse; a.pts[5].y += ny*a.attackImpulse;
-      a.pts[6].x += nx*a.attackImpulse; a.pts[6].y += ny*a.attackImpulse;
+      // A punch is a horizontal jab; vertical aim is for weapons/projectiles.
+      const dir=Math.sign(nx)||1;
+      a.pts[5].x += dir*a.attackImpulse;
+      a.pts[6].x += dir*a.attackImpulse;
     }},
   melee: {label:'melee', handRest:12, handK:0.5, projectile:null,
     impulse(a,nx,ny,fired){
@@ -119,7 +121,7 @@ const CFG={
   ragdollGravity:0.6, groundY:0,
   gaitSpeed:0.7, stepInterval:0.45, stride:14, lift:10, footK:0.4,
   armSwing:5, armFollow:0.06,
-  brainDead:16, brainRamp:40, brainSmooth:0.08,
+  standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5,
 };
 
@@ -264,6 +266,10 @@ function combat(a,target,dt){
   const hand=a.pts[6], aim=aimPoint(target);
   const dx=aim.x-hand.x,dy=aim.y-hand.y;
   const d=Math.hypot(dx,dy)||1,nx=dx/d,ny=dy/d;
+  // Contact is measured against the torso, not the head aim point — the hand
+  // hangs well below the head, so using d here made melee hits impossible.
+  const torso=target.pts[2];
+  const contactD=Math.hypot(torso.x-hand.x,torso.y-hand.y);
   const M=MODES[a.weaponMode];
   const fired=d<a.range&&a.cd<=0;
   if(fired){
@@ -271,7 +277,7 @@ function combat(a,target,dt){
     if(M.projectile){
       projectiles.push({x:hand.x,y:hand.y,vx:nx*M.projectile.speed,vy:ny*M.projectile.speed,
         life:1.2,color:M.projectile.color,team:a.kind,target});
-    }else if(d<CLASSES[a.classId].headRadius*4){
+    }else if(contactD<CLASSES[a.classId].headRadius*4){
       target.hp-=CFG.contactDamage;
       if(target.hp<=0){target.alive=false;target.ragdoll=true;}
     }
@@ -290,9 +296,25 @@ function brainDir(a,target){
     const keep=E&&E.keepAt?E.keepAt:110;
     if(ad<keep)want=-sgn*Math.min(1,(keep-ad)/keep);
     else if(ad>keep+40)want=sgn*Math.min(1,(ad-keep-40)/80);
-  }else if(ad>CFG.brainDead)want=sgn*Math.min(1,(ad-CFG.brainDead)/CFG.brainRamp);
+  }else if(ad>CFG.standoff)want=sgn*Math.min(1,(ad-CFG.standoff)/CFG.brainRamp);
+  else if(ad<CFG.standoff)want=-sgn*0.4; // hold at punching distance, not overlapping
   a.brainX+=(want-a.brainX)*CFG.brainSmooth;
   return a.brainX;
+}
+
+// Keep living actors from stacking on top of each other. Positional only
+// (px moved with x), so no velocity is injected and the physics stays clean.
+function separateActors(){
+  for(let i=0;i<actors.length;i++)for(let j=i+1;j<actors.length;j++){
+    const A=actors[i],B=actors[j];
+    if(!A.alive||!B.alive||A.ragdoll||B.ragdoll)continue;
+    const dx=B.pts[2].x-A.pts[2].x,d=Math.abs(dx)||0.001;
+    if(d<CFG.actorSep){
+      const push=(CFG.actorSep-d)*0.25,s=Math.sign(dx)||1;
+      for(const p of A.pts){p.x-=s*push;p.px-=s*push;}
+      for(const p of B.pts){p.x+=s*push;p.px+=s*push;}
+    }
+  }
 }
 
 function step(dt){
@@ -306,6 +328,7 @@ function step(dt){
     }else if(mode==='alive')combat(a,nearestEnemy(a),dt);
     integrate(a,false);constrainActor(a);
   }
+  separateActors();
   for(const p of projectiles){
     p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
     if(p.target&&p.target.alive){
@@ -404,7 +427,7 @@ window.addEventListener('resize',()=>{resize();});
     ['Motion',[
       ['gaitSpeed',0.3,1.2,0.05],['stepInterval',0.1,1,0.05],['stride',0,30,1],['lift',0,20,1],
       ['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armFollow',0.02,0.3,0.01],
-      ['brainDead',4,40,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
+      ['standoff',20,80,1],['actorSep',10,60,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
       ['contactDamage',0,20,1],
     ]],
   ];
