@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — Prototype 1</title>
+<title>Stickman Physics — Prototype 2</title>
 <style>
   html, body { margin: 0; padding: 0; background: #1b1b1f; color: #eee;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -21,160 +21,171 @@
 <div id="wrap">
   <div id="bar">
     <button id="reset">Reset</button>
+    <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="status">flat ground · verlet · 0 iter</span>
+    <span id="status">flat ground · authored pose</span>
   </div>
   <canvas id="c"></canvas>
 </div>
 
 <script>
 // ----------------------------------------------------------------------------
-// CONFIG — tweak these numbers to feel the physics change.
+// TWO MODES
+//   alive   — an authored pose drives the joints. Clean, readable, Stick Ranger
+//             style. Physics is only a light follow-lag, not the driver.
+//   ragdoll — cut the pose. Pure Verlet: gravity + bone lengths + ground.
+//             This is where the floppy physics lives.
 // ----------------------------------------------------------------------------
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 
 const CFG = {
-  gravity:       900,   // pixels per second squared, pulling everything down
-  iterations:    8,     // constraint relaxation passes per step (stiffer bones)
-  groundY:       0,     // set on resize (bottom-ish of canvas)
-  lineWidth:     11,    // thick marker-style strokes, like the source video
-  headRadius:    16,    // big solid circle head, like the source
-  drag:          0.88,  // damping: bleed ~12% of velocity per step so wobbles die
-  muscle:        0.08,  // how hard the "intent" pulls joints toward the target pose
-  walkSpeed:     70,    // how fast the target pose slides when you push the stick
-  stride:        14,    // how far feet swing forward/back in the walk cycle
-  gaitSpeed:     7,     // how fast the legs cycle (radians per second)
-  subJoints:     2,     // extra points inserted along each bone (the "granularity")
-  slack:         1.0,   // exact bone length: constraints alone hold limbs straight
+  gravity:     900,   // px/s^2 — only used in ragdoll mode
+  iterations:  8,     // bone-length relaxation passes in ragdoll mode
+  groundY:     0,     // set on resize
+  lineWidth:   11,    // thick marker stroke
+  headRadius:  16,    // big solid circle head
+  drag:        0.88,  // velocity bleed in ragdoll mode
+  walkSpeed:   70,    // px/s the authored pose slides along the ground
+  stride:      14,    // how far the feet swing fore/aft in the walk cycle
+  gaitSpeed:   7,     // radians/s of the walk cycle
+  poseFollow:  0.5,   // 1 = snap exactly to pose, lower = softer follow
+  subJoints:   2,     // extra points per bone (smooth polyline rendering)
 };
 
-// ----------------------------------------------------------------------------
-// THE SKELETON
-// A point = {x, y, px, py, pinned}. px/py is the PREVIOUS position.
-// The difference (x - px) IS the velocity — that's Verlet integration.
-// A stick = [pointIndexA, pointIndexB, restLength].
-// ----------------------------------------------------------------------------
-// The first 11 points are named joints the intent layer controls. Everything
-// after that is an intermediate point inserted along a bone — pure physics,
-// no muscle, so the limb can bow instead of staying a rigid straight stick.
+// Named joints: 0 head, 1 neck, 2 hip, 3/4 hands L/R, 5/6 feet L/R,
+// 7/8 elbows L/R, 9/10 knees L/R. The rest are intermediate render points.
 const NAMED = 11;
-let pts = [], sticks = [], BASE = [], boneChains = [];
+let pts = [], sticks = [], boneChains = [];
 let targetX = 0, gaitPhase = 0;
+let mode = 'alive';
+
+// Authored standing pose, offsets relative to the hip.
+// Arms hang down; legs are slightly apart. This is the shape we aim at.
+const POSE = [
+  [0,   -50], // head
+  [0,   -36], // neck / shoulders
+  [0,     0], // hip
+  [-15,  12], // hand L
+  [ 15,  12], // hand R
+  [-11,  50], // foot L
+  [ 11,  50], // foot R
+  [-13, -14], // elbow L
+  [ 13, -14], // elbow R
+  [ -9,  25], // knee L
+  [  9,  25], // knee R
+];
 
 function makeStickman(cx, cy) {
   const p = (x, y) => ({ x, y, px: x, py: y, pinned: false });
-  pts = [
-    p(cx,      cy - 46), // 0 head
-    p(cx,      cy - 32), // 1 neck
-    p(cx,      cy),      // 2 hip
-    p(cx - 18, cy + 4),  // 3 hand L — hangs down at hip level, not up by the head
-    p(cx + 18, cy + 4),  // 4 hand R
-    p(cx - 10, cy + 46), // 5 foot L
-    p(cx + 10, cy + 46), // 6 foot R
-    p(cx - 15, cy - 14), // 7 elbow L — below the shoulder so the arm angles down
-    p(cx + 15, cy - 14), // 8 elbow R
-    p(cx - 8,  cy + 23), // 9 knee L
-    p(cx + 8,  cy + 23), // 10 knee R
-  ];
+  pts = POSE.map(([dx, dy]) => p(cx + dx, cy + dy));
 
-  // Bones connect named joints. Each bone becomes a chain of sub-segments.
   const bones = [
-    [0,1], [1,2],           // spine
-    [1,7], [7,3],           // left arm
-    [1,8], [8,4],           // right arm
-    [2,9], [9,5],           // left leg
-    [2,10], [10,6],         // right leg
+    [0,1], [1,2],
+    [1,7], [7,3],
+    [1,8], [8,4],
+    [2,9], [9,5],
+    [2,10], [10,6],
   ];
   sticks = []; boneChains = [];
   for (const [a, b] of bones) {
     const A = pts[a], B = pts[b];
-    const len = Math.hypot(B.x - A.x, B.y - A.y);
-    const segLen = (len / (CFG.subJoints + 1)) * CFG.slack;
+    const len = Math.hypot(B.x - A.x, B.y - A.y) / (CFG.subJoints + 1);
     let prev = a;
     const chain = [a];
     for (let s = 1; s <= CFG.subJoints; s++) {
       const t = s / (CFG.subJoints + 1);
-      const np = p(A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t);
       const idx = pts.length;
-      pts.push(np);
-      sticks.push([prev, idx, segLen]);
+      pts.push(p(A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t));
+      sticks.push([prev, idx, len]);
       chain.push(idx);
       prev = idx;
     }
-    sticks.push([prev, b, segLen]);
+    sticks.push([prev, b, len]);
     chain.push(b);
-    boneChains.push(chain); // ordered points for smooth polyline rendering
+    boneChains.push(chain);
   }
 
-  // Store every point's offset from the hip so the target pose can slide around.
-  BASE = pts.map(p => ({ dx: p.x - cx, dy: p.y - cy }));
   targetX = cx;
   gaitPhase = 0;
+  mode = 'alive';
 }
 
 // ----------------------------------------------------------------------------
-// INTENT LAYER — the joystick tells us which way the figure WANTS to go.
-// We move an invisible target pose; the physics resolves the actual body.
+// ALIVE — author a clean pose from the joystick, then follow it softly.
+// No gravity here, so the torso can never squash.
 // ----------------------------------------------------------------------------
-function applyIntent(dt) {
-  const ix = joy.value.x; // -1 (left) .. +1 (right)
-  if (Math.abs(ix) < 0.08) return; // dead zone — small wiggles do nothing
-
-  targetX += ix * CFG.walkSpeed * dt;
-  gaitPhase += CFG.gaitSpeed * dt * Math.abs(ix);
-
-  // Keep the target on screen
-  targetX = Math.max(30, Math.min(canvas.clientWidth - 30, targetX));
-}
-
-// Pull joints toward a moving target pose with a simple walk cycle layered in.
-// This is "active ragdoll": a target pose drives the body, but Verlet + bone
-// constraints decide where the joints actually end up — so it looks floppy.
-function applyMuscle() {
+function applyAlivePose(dt) {
+  const ix = joy.value.x;
+  const moving = Math.abs(ix) >= 0.08;
+  if (moving) {
+    targetX += ix * CFG.walkSpeed * dt;
+    gaitPhase += CFG.gaitSpeed * dt;
+    targetX = Math.max(40, Math.min(canvas.clientWidth - 40, targetX));
+  }
   const s = Math.sin(gaitPhase);
   const c = Math.cos(gaitPhase);
-  const moving = Math.abs(joy.value.x) >= 0.08;
-  // Vertical stick input. Screen Y grows downward, so down = crouch, up = stand taller.
-  // This is my chosen mapping — easy to change if you meant something else.
-  const crouch  = Math.max(0,  joy.value.y); // 0..1
-  const stretch = Math.max(0, -joy.value.y); // 0..1
-  const hipY = CFG.groundY - 46 + crouch * 22 - stretch * 10;
+  const crouch  = Math.max(0,  joy.value.y);
+  const stretch = Math.max(0, -joy.value.y);
+  const stride = moving ? CFG.stride : 0;
 
-  // Only the named joints get a target. Intermediate points get NO muscle —
-  // they're held by their neighbours and sag under gravity, which is the curve.
+  const hipX = targetX;
+  const hipY = CFG.groundY - 50
+             + (moving ? Math.abs(c) * 2 : 0)   // tiny walk bob
+             + crouch * 18 - stretch * 8;
+
+  // Feet alternate fore/aft and lift slightly while swinging.
+  const footLX = hipX - 11 + s * stride;
+  const footRX = hipX + 11 - s * stride;
+  const footLY = CFG.groundY - Math.max(0,  c) * 5;
+  const footRY = CFG.groundY - Math.max(0, -c) * 5;
+
+  const pose = [
+    [hipX, hipY - 50],                       // head
+    [hipX, hipY - 36],                       // neck
+    [hipX, hipY],                            // hip
+    [hipX - 15 - s * 5, hipY + 12],          // hand L — hangs down
+    [hipX + 15 + s * 5, hipY + 12],          // hand R
+    [footLX, footLY],                        // foot L
+    [footRX, footRY],                        // foot R
+    [hipX - 13 - s * 2, hipY - 14],          // elbow L
+    [hipX + 13 + s * 2, hipY - 14],          // elbow R
+    [(hipX + footLX) / 2 - 3 - crouch * 6, (hipY + footLY) / 2], // knee L
+    [(hipX + footRX) / 2 - 3 + crouch * 6, (hipY + footRY) / 2], // knee R
+  ];
+
+  const k = CFG.poseFollow;
   for (let i = 0; i < NAMED; i++) {
-    let tx = targetX + BASE[i].dx;
-    let ty = hipY + BASE[i].dy;
-
-    // Feet stay planted on the ground regardless of how high the hip target goes.
-    if (i === 5 || i === 6) ty = CFG.groundY - 2;
-
-    // Crouching: knees push outward while feet stay put, so it squats instead of squashing.
-    if (crouch > 0 && (i === 9 || i === 10)) {
-      tx += (i === 9 ? -1 : 1) * crouch * 12;
-    }
-
-    if (moving) {
-      // Alternating leg swing: left foot forward when right foot back.
-      if (i === 5 || i === 9)  { tx +=  s * CFG.stride; ty -= Math.max(0,  s) * 6; }
-      if (i === 6 || i === 10) { tx += -s * CFG.stride; ty -= Math.max(0, -s) * 6; }
-      // Arms counter-swing.
-      if (i === 3 || i === 7)  tx += -s * 10;
-      if (i === 4 || i === 8)  tx +=  s * 10;
-      // Slight body bob.
-      if (i === 0 || i === 1 || i === 2) ty -= Math.abs(c) * 2;
-    }
-
     const p = pts[i];
-    p.x += (tx - p.x) * CFG.muscle;
-    p.y += (ty - p.y) * CFG.muscle;
+    p.x += (pose[i][0] - p.x) * k;
+    p.y += (pose[i][1] - p.y) * k;
+    p.px = p.x; p.py = p.y; // no velocity while alive
+  }
+
+  // Intermediate points sit exactly on the straight bone — no sag, no jag.
+  for (const chain of boneChains) {
+    const A = pts[chain[0]], B = pts[chain[chain.length - 1]];
+    for (let j = 1; j < chain.length - 1; j++) {
+      const t = j / (chain.length - 1);
+      const p = pts[chain[j]];
+      p.x = A.x + (B.x - A.x) * t;
+      p.y = A.y + (B.y - A.y) * t;
+      p.px = p.x; p.py = p.y;
+    }
   }
 }
 
 // ----------------------------------------------------------------------------
-// PHYSICS
+// RAGDOLL — no pose targets. Gravity, bone lengths, ground. Floppy.
 // ----------------------------------------------------------------------------
+function enterRagdoll() {
+  mode = 'ragdoll';
+  for (const p of pts) {
+    p.px = p.x - (Math.random() - 0.5) * 2;
+    p.py = p.y - (Math.random() - 0.5) * 2;
+  }
+}
+
 function integrate(dt) {
   for (const p of pts) {
     if (p.pinned) continue;
@@ -188,7 +199,6 @@ function integrate(dt) {
 
 function satisfyConstraints() {
   for (let n = 0; n < CFG.iterations; n++) {
-    // Bone-length constraints: push/pull endpoints to the rest length.
     for (const [a, b, len] of sticks) {
       const A = pts[a], B = pts[b];
       const dx = B.x - A.x, dy = B.y - A.y;
@@ -198,52 +208,39 @@ function satisfyConstraints() {
       if (!A.pinned) { A.x += ox; A.y += oy; }
       if (!B.pinned) { B.x -= ox; B.y -= oy; }
     }
-    // Ground constraint: no point may go below the floor.
     for (const p of pts) {
       if (p.y > CFG.groundY) p.y = CFG.groundY;
     }
   }
-  // Friction ONCE per step, not per iteration — at 8 passes, per-iteration
-  // friction compounded to 0.6^8 and pinned the figure in place.
   for (const p of pts) {
-    if (p.y >= CFG.groundY) p.px += (p.x - p.px) * 0.4;
+    if (p.y >= CFG.groundY) p.px += (p.x - p.px) * 0.4; // ground friction
   }
 }
 
 function step(dt) {
-  applyIntent(dt);        // 1. decide where we want to go
-  integrate(dt);          // 2. physics: velocity + gravity
-  applyMuscle();          // 3. nudge joints toward the target pose
-  satisfyConstraints();   // 4. bones + ground resolve it (one rule, no fighting)
+  if (mode === 'alive') applyAlivePose(dt);
+  else { integrate(dt); satisfyConstraints(); }
 }
 
 // ----------------------------------------------------------------------------
-// JOYSTICK — a virtual thumbstick in the bottom-left corner.
-// Uses Pointer Events, so it works with touch AND mouse.
+// JOYSTICK — Pointer Events, so touch and mouse both work.
 // ----------------------------------------------------------------------------
 const joy = {
   cx: 70, cy: 0, r: 46, knob: 18,
   active: false, pointerId: null,
   value: { x: 0, y: 0 },
 };
-
-function joyCenter() {
-  return { cx: 70, cy: canvas.clientHeight - 75 };
-}
-
+function joyCenter() { return { cx: 70, cy: canvas.clientHeight - 75 }; }
+function canvasRect() { return canvas.getBoundingClientRect(); }
 function updateJoy(e) {
   const { cx, cy } = joyCenter();
   let dx = e.clientX - canvasRect().left - cx;
   let dy = e.clientY - canvasRect().top  - cy;
   const dist = Math.hypot(dx, dy) || 0.001;
-  const max = joy.r;
-  if (dist > max) { dx = dx / dist * max; dy = dy / dist * max; }
-  joy.value.x = dx / max;
-  joy.value.y = dy / max;
+  if (dist > joy.r) { dx = dx / dist * joy.r; dy = dy / dist * joy.r; }
+  joy.value.x = dx / joy.r;
+  joy.value.y = dy / joy.r;
 }
-
-function canvasRect() { return canvas.getBoundingClientRect(); }
-
 canvas.addEventListener('pointerdown', (e) => {
   const { cx, cy } = joyCenter();
   const px = e.clientX - canvasRect().left;
@@ -282,33 +279,24 @@ function resize() {
   canvas.height = h * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   CFG.groundY = h - 30;
-  const j = joyCenter();
-  joy.cx = j.cx; joy.cy = j.cy;
 }
-
 function drawJoystick() {
   const { cx, cy } = joyCenter();
-  // pad
   ctx.beginPath(); ctx.arc(cx, cy, joy.r, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(40,40,50,0.18)'; ctx.fill();
   ctx.strokeStyle = 'rgba(40,40,50,0.5)'; ctx.lineWidth = 2; ctx.stroke();
-  // knob
   const kx = cx + joy.value.x * joy.r;
   const ky = cy + joy.value.y * joy.r;
   ctx.beginPath(); ctx.arc(kx, ky, joy.knob, 0, Math.PI * 2);
   ctx.fillStyle = joy.active ? 'rgba(30,30,40,0.85)' : 'rgba(60,60,70,0.5)';
   ctx.fill();
 }
-
 function draw() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   ctx.clearRect(0, 0, w, h);
-  // ground line
   ctx.strokeStyle = '#333'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(0, CFG.groundY); ctx.lineTo(w, CFG.groundY); ctx.stroke();
 
-  // bones
-  // limbs as smooth thick polylines, like the source's clean marker strokes
   ctx.strokeStyle = '#111'; ctx.lineWidth = CFG.lineWidth;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const chain of boneChains) {
@@ -317,7 +305,6 @@ function draw() {
     for (let k = 1; k < chain.length; k++) ctx.lineTo(pts[chain[k]].x, pts[chain[k]].y);
     ctx.stroke();
   }
-  // big solid circle head
   ctx.fillStyle = '#111';
   ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, CFG.headRadius, 0, Math.PI * 2); ctx.fill();
 
@@ -325,28 +312,26 @@ function draw() {
 }
 
 // ----------------------------------------------------------------------------
-// LOOP
+// LOOP — fixed 60Hz physics, render at display rate.
 // ----------------------------------------------------------------------------
-const FIXED_DT = 1 / 60; // physics always runs at 60Hz, independent of the display
+const FIXED_DT = 1 / 60;
 let last = performance.now(), acc = 0, paused = false, lastStatus = '';
 function frame(now) {
-  const elapsed = Math.min((now - last) / 1000, 0.1); // cap to avoid a catch-up spiral
+  const elapsed = Math.min((now - last) / 1000, 0.1);
   last = now;
   if (!paused) {
     acc += elapsed;
     let n = 0;
-    while (acc >= FIXED_DT && n < 5) { // at most 5 physics steps per rendered frame
-      step(FIXED_DT);
-      acc -= FIXED_DT;
-      n++;
-    }
+    while (acc >= FIXED_DT && n < 5) { step(FIXED_DT); acc -= FIXED_DT; n++; }
   } else {
     acc = 0;
   }
   draw();
   const dir = joy.value.x < -0.08 ? '◀ walk' : joy.value.x > 0.08 ? 'walk ▶' : 'idle';
   const vert = joy.value.y > 0.08 ? ' · crouch' : joy.value.y < -0.08 ? ' · stand' : '';
-  const st = dir + vert + ' · verlet · ' + CFG.iterations + ' iter';
+  const st = mode === 'alive'
+    ? dir + vert + ' · authored pose'
+    : 'RAGDOLL · verlet · ' + CFG.iterations + ' iter';
   if (st !== lastStatus) {
     document.getElementById('status').textContent = st;
     lastStatus = st;
@@ -357,6 +342,11 @@ function frame(now) {
 document.getElementById('reset').onclick = () => {
   resize();
   makeStickman(canvas.clientWidth / 2, CFG.groundY - 60);
+  document.getElementById('ragdoll').textContent = 'Ragdoll';
+};
+document.getElementById('ragdoll').onclick = (e) => {
+  if (mode === 'alive') { enterRagdoll(); e.target.textContent = 'Stand up'; }
+  else { resize(); makeStickman(canvas.clientWidth / 2, CFG.groundY - 60); e.target.textContent = 'Ragdoll'; }
 };
 document.getElementById('pause').onclick = (e) => {
   paused = !paused;
