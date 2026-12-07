@@ -36,17 +36,17 @@ const ctx = canvas.getContext('2d');
 
 const CFG = {
   gravity:       900,   // pixels per second squared, pulling everything down
-  iterations:    3,     // constraint relaxation passes per frame
+  iterations:    8,     // constraint relaxation passes per step (stiffer bones)
   groundY:       0,     // set on resize (bottom-ish of canvas)
   lineWidth:     11,    // thick marker-style strokes, like the source video
   headRadius:    16,    // big solid circle head, like the source
-  drag:          0.995, // slight damping so it settles instead of jittering
+  drag:          0.88,  // damping: bleed ~12% of velocity per step so wobbles die
   muscle:        0.08,  // how hard the "intent" pulls joints toward the target pose
   walkSpeed:     70,    // how fast the target pose slides when you push the stick
   stride:        14,    // how far feet swing forward/back in the walk cycle
   gaitSpeed:     7,     // how fast the legs cycle (radians per second)
   subJoints:     2,     // extra points inserted along each bone (the "granularity")
-  slack:         1.05,  // tiny extra length so limbs bow slightly, NOT jagged zigzags
+  slack:         1.0,   // exact bone length: constraints alone hold limbs straight
 };
 
 // ----------------------------------------------------------------------------
@@ -200,26 +200,13 @@ function satisfyConstraints() {
     }
     // Ground constraint: no point may go below the floor.
     for (const p of pts) {
-      if (p.y > CFG.groundY) {
-        p.y = CFG.groundY;
-        p.px += (p.x - p.px) * 0.4; // friction kills a bit of sliding
-      }
+      if (p.y > CFG.groundY) p.y = CFG.groundY;
     }
   }
-}
-
-// Intermediate points get a gentle pull toward the straight line between
-// their bone's endpoints. Stops them sagging into jagged zigzags while the
-// tiny slack still allows a soft, smooth bow.
-function settleIntermediate() {
-  for (const chain of boneChains) {
-    const A = pts[chain[0]], B = pts[chain[chain.length - 1]];
-    for (let k = 1; k < chain.length - 1; k++) {
-      const p = pts[chain[k]];
-      const t = k / (chain.length - 1);
-      p.x += (A.x + (B.x - A.x) * t - p.x) * 0.08;
-      p.y += (A.y + (B.y - A.y) * t - p.y) * 0.08;
-    }
+  // Friction ONCE per step, not per iteration — at 8 passes, per-iteration
+  // friction compounded to 0.6^8 and pinned the figure in place.
+  for (const p of pts) {
+    if (p.y >= CFG.groundY) p.px += (p.x - p.px) * 0.4;
   }
 }
 
@@ -227,8 +214,7 @@ function step(dt) {
   applyIntent(dt);        // 1. decide where we want to go
   integrate(dt);          // 2. physics: velocity + gravity
   applyMuscle();          // 3. nudge joints toward the target pose
-  settleIntermediate();   // 4. keep intermediate points smooth, not jagged
-  satisfyConstraints();   // 5. bones + ground keep it honest
+  satisfyConstraints();   // 4. bones + ground resolve it (one rule, no fighting)
 }
 
 // ----------------------------------------------------------------------------
@@ -341,11 +327,22 @@ function draw() {
 // ----------------------------------------------------------------------------
 // LOOP
 // ----------------------------------------------------------------------------
-let last = performance.now(), paused = false, lastStatus = '';
+const FIXED_DT = 1 / 60; // physics always runs at 60Hz, independent of the display
+let last = performance.now(), acc = 0, paused = false, lastStatus = '';
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 1/30);
+  const elapsed = Math.min((now - last) / 1000, 0.1); // cap to avoid a catch-up spiral
   last = now;
-  if (!paused) step(dt);
+  if (!paused) {
+    acc += elapsed;
+    let n = 0;
+    while (acc >= FIXED_DT && n < 5) { // at most 5 physics steps per rendered frame
+      step(FIXED_DT);
+      acc -= FIXED_DT;
+      n++;
+    }
+  } else {
+    acc = 0;
+  }
   draw();
   const dir = joy.value.x < -0.08 ? '◀ walk' : joy.value.x > 0.08 ? 'walk ▶' : 'idle';
   const vert = joy.value.y > 0.08 ? ' · crouch' : joy.value.y < -0.08 ? ' · stand' : '';
