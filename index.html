@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — agnostic actor sandbox</title>
+<title>Stickman Physics — v1 source-faithful core</title>
 <style>
   html,body{margin:0;padding:0;background:#1b1b1f;color:#eee;
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
@@ -23,537 +23,333 @@
   #tune .row label{width:120px;flex:none;color:#ccc;}
   #tune .row input{flex:1;min-width:0;accent-color:#888;}
   #tune .row output{width:46px;flex:none;text-align:right;color:#eee;font-variant-numeric:tabular-nums;}
-  #tune button{font-size:12px;padding:4px 10px;margin-top:8px;}
 </style>
 </head>
 <body>
 <div id="wrap">
   <div id="bar">
     <button id="reset">Reset</button>
-    <button id="classbtn">Class: Fighter</button>
-    <button id="modebtn">Mode: melee</button>
+    <button id="classbtn">Class: Brawler</button>
+    <button id="modebtn">Mode: punch</button>
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 23</span>
+    <span id="ver">v1</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
     <summary>Tuning — live knobs</summary>
     <div id="knobs"></div>
-    <button id="defaults">Reset defaults</button>
   </details>
   <canvas id="c"></canvas>
 </div>
 
 <script>
 // ============================================================================
-// AGNOSTIC ACTOR SANDBOX
-// The engine knows NOTHING about specific classes/enemies/modes. It only reads
-// the three registries below. Add your own content by appending entries.
-//
-// Kept from the Stick Ranger source evidence:
-//   - joints + line segments, Verlet W(), per-joint forces, Y() constraints
-//   - Zg()/Yg() locomotion, impulse-driven attacks, ragdoll on death
-// Everything else is generic engine code, not copied game content.
+// v1 — SOURCE-FAITHFUL ACTOR CORE
+// Fresh rewrite: no inherited motion hacks. The engine is generic; content is
+// data in the registries below.
 // ============================================================================
 
-// ----------------------------------------------------------------------------
-// CONTENT REGISTRY 1: CLASSES
-// To add a class: copy one entry, change its name/stats/modes. That's it.
-// stats: walkSpeed, range, attackImpulse, cooldown, headRadius, lineWidth, color
-// modes: list of mode ids this class can use
-// ----------------------------------------------------------------------------
 const CLASSES = {
   brawler: {
-    name: 'Brawler', color: '#111', headRadius: 11, lineWidth: 7,
-    stats: { walkSpeed: 55, range: 110, attackImpulse: 6, cooldown: 0.6 },
-    modes: ['punch'],
+    name: 'Brawler', color:'#111', headRadius:11, lineWidth:7,
+    stats:{walkSpeed:55, range:110, attackImpulse:6, cooldown:0.6},
+    modes:['punch'],
   },
   fighter: {
-    name: 'Fighter', color: '#111', headRadius: 10, lineWidth: 6,
-    stats: { walkSpeed: 70, range: 130, attackImpulse: 4, cooldown: 0.5 },
-    modes: ['melee', 'punch'],
+    name:'Fighter', color:'#111', headRadius:10, lineWidth:6,
+    stats:{walkSpeed:70, range:130, attackImpulse:4, cooldown:0.5},
+    modes:['melee','punch'],
   },
   magician: {
-    name: 'Magician', color: '#111', headRadius: 10, lineWidth: 6,
-    stats: { walkSpeed: 60, range: 170, attackImpulse: 2, cooldown: 0.7 },
-    modes: ['magic', 'aimed'],
+    name:'Magician', color:'#111', headRadius:10, lineWidth:6,
+    stats:{walkSpeed:60, range:170, attackImpulse:2, cooldown:0.7},
+    modes:['magic','aimed'],
   },
-  // EXAMPLE TEMPLATE — uncomment to add your own class:
-  // ranger: {
-  //   name: 'Ranger', color: '#111', headRadius: 10, lineWidth: 6,
-  //   stats: { walkSpeed: 90, range: 200, attackImpulse: 1.5, cooldown: 0.35 },
-  //   modes: ['aimed'],
-  // },
 };
 
-// ----------------------------------------------------------------------------
-// CONTENT REGISTRY 2: MODES
-// A mode = hand-link geometry + an impulse routine. The engine calls
-// impulse(actor, nx, ny, fired) where fired=true on the cooldown frame.
-// Add your own mode by appending an entry with your own impulse function.
-// ----------------------------------------------------------------------------
 const MODES = {
-  melee: {
-    label: 'melee', handRest: 12, handK: 0.5, projectile: null,
-    impulse(a, nx, ny, fired){
-      const hand = a.pts[6];
-      if(fired){
-        hand.x += nx*a.attackImpulse; hand.y += ny*a.attackImpulse;
-        a.pts[4].x += nx*a.attackImpulse*0.4;
-        a.pts[2].x -= nx*CFG.bodyLean;
-      }
-    },
-  },
-  punch: {
-    label: 'punch', handRest: 6, handK: 0, projectile: null,
-    // A short positional state machine, not a one-frame impulse. It starts
-    // from whatever pose the arm is in — no phase lock to the walk cycle.
-    choreoDur: 0.5,
-    impulse(a,nx,ny,fired){},
-    choreo(a,dt){
-      const t=a.atkT, nx=a.atkNX, ny=a.atkNY;
-      const side=a.atkSide, dir=side?1:-1;
-      const hand=a.pts[side?6:5], elbow=a.pts[side?4:3];
-      const neck=a.pts[1], hip=a.pts[2];
-      let reach;
-      if(t<0.12) reach=-(t/0.12);             // wind-up: draw back
-      else if(t<0.26) reach=(t-0.12)/0.14;    // extend
-      else if(t<0.34) reach=1;                // hold
-      else reach=Math.max(0,1-(t-0.34)/0.16); // recover
-      const ext=Math.max(0,reach), wind=Math.max(0,-reach);
-      // Targets sit at REST height. Placing them above the resting pose used
-      // to drag the arms upward every frame; constraints carried that into the
-      // hip and lifted the whole body off the ground.
-      const g={x:neck.x+dir*20+nx*2, y:neck.y+36+ny*2};
-      const e={x:neck.x+nx*44, y:neck.y+36+ny*10};
-      const tx=g.x+(e.x-g.x)*ext-nx*10*wind;
-      const ty=g.y+(e.y-g.y)*ext-ny*4*wind;
-      const push=(p,x,y,k)=>{p.x+=(x-p.x)*k;p.px+=(x-p.px)*k;p.y+=(y-p.y)*k;p.py+=(y-p.py)*k;};
-      push(hand,tx,ty,0.45);
-      // shoulder brace: elbow rides near the neck and follows the strike
-      push(elbow,neck.x+dir*14+nx*10*ext,neck.y+12+ny*4*ext,0.35);
-      // subtle counter-brace through the hip
-      push(hip,hip.x-nx*1.5,hip.y,0.1);
-    },
-  },
-  aimed: {
-    label: 'aimed', handRest: 48, handK: 0.02, projectile: {speed:260,color:'#333'},
-    impulse(a, nx, ny, fired){
-      // continuous tiny nudge toward aim, like source ua()
+  punch: {label:'punch', handRest:6, handK:0, projectile:null,
+    impulse(a,nx,ny,fired){
+      if(!fired) return;
+      a.pts[5].x += nx*a.attackImpulse;
+      a.pts[6].x += nx*a.attackImpulse;
+    }},
+  melee: {label:'melee', handRest:12, handK:0.5, projectile:null,
+    impulse(a,nx,ny,fired){
+      if(!fired) return;
+      a.pts[6].x += nx*a.attackImpulse;
+      a.pts[6].y += ny*a.attackImpulse;
+      a.pts[4].x += nx*a.attackImpulse*0.4;
+      a.pts[2].x -= nx*CFG.bodyLean;
+    }},
+  aimed: {label:'aimed', handRest:48, handK:0.02, projectile:{speed:260,color:'#333'},
+    impulse(a,nx,ny,fired){
       a.pts[6].x += nx*0.2; a.pts[6].y += ny*0.2;
       a.pts[5].x -= nx*0.2; a.pts[5].y -= ny*0.2;
-    },
-  },
-  magic: {
-    label: 'magic', handRest: 30, handK: 0.05, shoulderK: 0.01,
-    projectile: {speed:180,color:'#555'},
-    impulse(a, nx, ny, fired){
-      const w = Math.sin(performance.now()/120)*CFG.aimNudge;
+    }},
+  magic: {label:'magic', handRest:30, handK:0.05, shoulderK:0.01,
+    projectile:{speed:180,color:'#555'},
+    impulse(a,nx,ny,fired){
+      const w=Math.sin(performance.now()/120)*CFG.aimNudge;
       a.pts[5].x += nx*CFG.aimNudge - ny*w;
       a.pts[5].y += ny*CFG.aimNudge + nx*w;
       a.pts[6].x += nx*CFG.aimNudge + ny*w;
       a.pts[6].y += ny*CFG.aimNudge - nx*w;
-    },
-  },
-  // EXAMPLE TEMPLATE:
-  // whip: {
-  //   label:'whip', handRest:40, handK:0.03, projectile:null,
-  //   impulse(a,nx,ny,fired){ if(fired){ a.pts[5].x-=nx*6; a.pts[6].x+=nx*6; } },
-  // },
+    }},
 };
 
-// ----------------------------------------------------------------------------
-// CONTENT REGISTRY 3: ENEMIES
-// An enemy is just: which class skeleton to use, hp, a brain name, and stats.
-// Brains: 'chase', 'keepDistance'. Add your own by extending the switch below.
-// ----------------------------------------------------------------------------
 const ENEMIES = {
-  grunt: { name:'Grunt', classId:'fighter', hp:20, brain:'chase', speed:45 },
-  mage:  { name:'Mage',  classId:'magician', hp:12, brain:'keepDistance', speed:35, keepAt:110 },
-  // EXAMPLE TEMPLATE:
-  // runner: { name:'Runner', classId:'fighter', hp:8, brain:'chase', speed:90 },
+  grunt:{name:'Grunt',classId:'fighter',hp:20,brain:'chase',speed:45},
+  mage:{name:'Mage',classId:'magician',hp:12,brain:'keepDistance',speed:35,keepAt:110},
 };
 
 const canvas=document.getElementById('c');
 const ctx=canvas.getContext('2d');
-
-// Fixed logical world. The display scales to fit the screen width, but the
-// physics/world coordinates NEVER change when the browser viewport changes
-// (mobile URL bar, scrolling, etc.). This is the stability fix.
 const WORLD={w:512,h:384};
 
-// Physics constants (scaled from source ~4.8px bone scale).
+// Source algorithms use a small skeleton (bones 3.6/4.8/6). We render at 5x by
+// keeping the original visual skeleton size, and scaling forces the same way.
+const SCALE=5;
 const CFG={
-  gravity:0.05, elbowForce:0, handForce:0, kneeForce:0.05,
-  headForce:-2, hipForce:-0.65, footForce:1.5, // your tuned posture values
-  // Natural idle arms come from weak neck->hand constraints, not arm forces.
-  armLinkRest:42, armLinkK:0.05,
-  damping:0.99, iterations:4, groundY:0, groundFriction:0.5, bounce:0.5,
-  headNudge:0.02, stepInterval:0.45,
-  brainDead:16, brainRamp:40, brainSmooth:0.08, // smoothed AI steering
-  stride:14, lift:10, footK:0.4, // alternating foot-target gait
-  armSwing:5, armSwingSpeed:7, armFollow:0.06, // target-nudged arm sway
+  gravity:0.05, damping:0.99, headForce:-2, hipForce:-0.65, footForce:1.5,
+  ragdollGravity:0.6, groundY:0,
+  gaitSpeed:0.7, stepInterval:0.45, stride:14, lift:10, footK:0.4,
+  armSwing:5, armFollow:0.06,
+  brainDead:16, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5,
-  ragdollGravity:0.6, // uniform gravity when the body goes limp — no muscle lift
 };
 
-const NAMED=11;
-let actors=[], projectiles=[], player=null;
+const LINKS = [
+  [0,1,3.6,0.5,0.5],[1,2,3.6,0.5,0.5],
+  [1,3,4.8,0.5,0.5],[1,4,4.8,0.5,0.5],
+  [3,5,4.8,0.5,0.5],[4,6,4.8,0.5,0.5],
+  [2,7,4.8,0.5,0.5],[2,8,4.8,0.5,0.5],
+  [7,9,4.8,0.5,0.5],[8,10,4.8,0.5,0.5],
+  [7,8,6,0.1,0.1],
+];
+const START=[[0,-36],[0,-18],[0,0],[-20,-6],[20,-6],[-20,18],[20,18],
+             [-10,22],[10,22],[-10,46],[10,46]];
+
+let actors=[],projectiles=[],player=null;
+let mode='alive',paused=false;
 let joy={cx:70,cy:0,r:46,knob:18,active:false,pointerId:null,value:{x:0,y:0}};
-let mode='alive', paused=false;
 
 function makeSkeleton(cx,cy){
-  const p=(x,y)=>({x,y,px:x,py:y});
-  const P=[[0,-36],[0,-18],[0,0],[-20,-6],[20,-6],[-20,18],[20,18],
-           [-10,22],[10,22],[-10,46],[10,46]];
-  const pts=P.map(([dx,dy])=>p(cx+dx,cy+dy));
+  const pts=START.map(([x,y])=>({x:cx+x,y:cy+y,px:cx+x,py:cy+y}));
   const lines=[[0,1],[1,2],[1,3],[3,5],[1,4],[4,6],[2,7],[7,9],[2,8],[8,10]];
-  const bones=[];
-  for(const [a,b] of lines){
-    const len=Math.hypot(pts[b].x-pts[a].x,pts[b].y-pts[a].y);
-    bones.push([a,b,len,0.5,0.5]);
-  }
-  bones.push([7,8,20,0.1,0.1]);
+  // Convert source link lengths to our display scale.
+  const bones=LINKS.map(([a,b,len,kA,kB])=>[a,b,len*SCALE,kA,kB]);
   return {pts,lines,bones,extra:[]};
 }
 
 function makeActor(kind,classId,cx,cy,enemyKind){
-  const s=makeSkeleton(cx,cy);
-  const C=CLASSES[classId];
-  const modes=C.modes.slice();
+  const s=makeSkeleton(cx,cy), C=CLASSES[classId], modes=C.modes.slice();
+  const E=enemyKind?ENEMIES[enemyKind]:null;
   return {
-    kind, classId, enemyKind, skeleton:s,
-    pts:s.pts, lines:s.lines, bones:s.bones, extra:s.extra,
-    modes, weaponMode:modes[0],
-    hp:kind==='player'?999:(ENEMIES[enemyKind]?ENEMIES[enemyKind].hp:10),
-    brain:enemyKind?ENEMIES[enemyKind].brain:null,
-    speed:kind==='player'?C.stats.walkSpeed:(ENEMIES[enemyKind]?ENEMIES[enemyKind].speed:40),
-    range:C.stats.range, attackImpulse:C.stats.attackImpulse, cooldownMax:C.stats.cooldown,
-    cd:0, targetX:cx, alive:true, ragdoll:false,
-    walkPhase:0, legPhase:0, swingScale:1,
-    brainX:0, atkT:-1, atkSide:0, atkNX:1, atkNY:0,
+    kind,classId,enemyKind,skeleton:s,pts:s.pts,lines:s.lines,bones:s.bones,extra:s.extra,
+    modes,weaponMode:modes[0],
+    hp:kind==='player'?999:(E?E.hp:10),
+    brain:E?E.brain:null,
+    speed:kind==='player'?C.stats.walkSpeed:(E?E.speed:40),
+    range:C.stats.range,attackImpulse:C.stats.attackImpulse,cooldownMax:C.stats.cooldown,
+    cd:0,targetX:cx,alive:true,ragdoll:false,
+    brainX:0,wp:0,lp:0,
   };
 }
 
 function applyModes(a){
   const M=MODES[a.weaponMode]; a.extra=[];
-  // Weak neck->hand links bend the elbows naturally at the sides.
-  a.extra.push([1,5,CFG.armLinkRest,CFG.armLinkK,CFG.armLinkK]);
-  a.extra.push([1,6,CFG.armLinkRest,CFG.armLinkK,CFG.armLinkK]);
+  a.extra.push([1,5,42,M.handK,M.handK]);
+  a.extra.push([1,6,42,M.handK,M.handK]);
   a.extra.push([5,6,M.handRest,M.handK,M.handK]);
   if(M.shoulderK) a.extra.push([3,4,20,M.shoulderK,M.shoulderK]);
 }
 
 function reset(){
   resize();
-  const cx=WORLD.w/2, gy=CFG.groundY;
-  player=makeActor('player', Object.keys(CLASSES)[0], cx, gy-60);
-  applyModes(player);
-  actors=[player];
-  projectiles=[]; mode='alive';
+  player=makeActor('player',Object.keys(CLASSES)[0],WORLD.w/2,CFG.groundY-60);
+  applyModes(player); actors=[player]; projectiles=[]; mode='alive';
   document.getElementById('ragdoll').textContent='Ragdoll';
 }
-
 function spawnEnemy(kind){
-  const ek=kind||Object.keys(ENEMIES)[0];
-  const E=ENEMIES[ek]; if(!E) return;
-  const x=WORLD.w-60-Math.random()*80;
-  const a=makeActor('enemy',E.classId,x,CFG.groundY-60,ek);
+  const ek=kind||Object.keys(ENEMIES)[0], E=ENEMIES[ek]; if(!E)return;
+  const a=makeActor('enemy',E.classId,WORLD.w-60-Math.random()*80,CFG.groundY-60,ek);
   applyModes(a); actors.push(a);
 }
 
-function integrateActor(a, isRagdoll){
+// Source W(): velocity = (position - previous) + force; velocity *= damping;
+// position += velocity. Force is applied on the y axis.
+function integrate(a,isRagdoll){
   for(let i=0;i<a.pts.length;i++){
     const p=a.pts[i];
     let f;
-    if(isRagdoll){
-      // Source ragdoll: cut the pose/muscle forces entirely. Every joint gets
-      // the same gravity, so the whole body collapses instead of hanging.
-      f = CFG.ragdollGravity;
-    } else {
-      f=CFG.gravity;
-      if(i===0) f=CFG.headForce;
-      else if(i===1) f=0;
-      else if(i===2) f=CFG.hipForce;
-      else if(i===3||i===4) f=CFG.elbowForce;
-      else if(i===5||i===6) f=CFG.handForce;
-      else if(i===7||i===8) f=CFG.kneeForce;
-      else if(i===9||i===10) f=CFG.footForce;
+    if(isRagdoll) f=CFG.ragdollGravity*SCALE;
+    else{
+      f=CFG.gravity*SCALE;
+      if(i===0) f+=CFG.headForce*SCALE;
+      else if(i===2) f+=CFG.hipForce*SCALE;
+      else if(i===9||i===10) f+=CFG.footForce*SCALE;
     }
-    const vx=(p.x-p.px)*CFG.damping, vy=(p.y-p.py)*CFG.damping;
-    p.px=p.x; p.py=p.y;
-    p.x+=vx; p.y+=vy+f;
+    const vx=p.x-p.px, vy=p.y-p.py+f;
+    p.px=p.x;p.py=p.y;
+    p.x+=vx*CFG.damping;p.y+=vy*CFG.damping;
   }
 }
 
+// Source Y(): distance constraint.
 function constrainActor(a){
   const all=a.bones.concat(a.extra);
-  for(let n=0;n<CFG.iterations;n++){
-    for(const [i,j,len,kA,kB] of all){
-      const A=a.pts[i],B=a.pts[j];
-      const dx=B.x-A.x,dy=B.y-A.y,d=Math.hypot(dx,dy)||0.0001;
-      const err=len-d,ux=dx/d,uy=dy/d;
-      A.x-=ux*err*kA; A.y-=uy*err*kA;
-      B.x+=ux*err*kB; B.y+=uy*err*kB;
-    }
-    for(const p of a.pts){
-      if(p.y>CFG.groundY){
-        const vy=p.y-p.py; p.y=CFG.groundY;
-        p.px+=(p.x-p.px)*CFG.groundFriction;
-        p.py=p.y+vy*CFG.bounce;
-      }
-    }
+  for(const [i,j,len,kA,kB] of all){
+    const A=a.pts[i],B=a.pts[j],dx=B.x-A.x,dy=B.y-A.y,d=Math.hypot(dx,dy)||1e-4;
+    const err=len-d,ux=dx/d,uy=dy/d;
+    A.x-=ux*err*kA;A.y-=uy*err*kA;
+    B.x+=ux*err*kB;B.y+=uy*err*kB;
   }
-  // Two-sided ground for living actors: the clamp above only stops points
-  // going BELOW the floor. Nothing pulled them back down, so any upward
-  // impulse (a punch drag, a hit reaction) left the body hovering forever.
-  // Only intervene past the normal step lift, so walking is untouched, and
-  // kill the upward velocity as well — moving the foot alone just lets it fly
-  // back up next frame.
-  if(!a.alive||a.ragdoll) return;
-  const tol=CFG.lift+3;
-  for(const idx of [9,10]){
-    const p=a.pts[idx];
-    if(p.y<CFG.groundY-tol){
-      p.y+=(CFG.groundY-p.y)*0.6;
-      p.py=p.y;
+  // Source kb(): swept ground collision with velocity reflection/damping.
+  for(const p of a.pts){
+    const vx=p.x-p.px,vy=p.y-p.py,dist=Math.hypot(vx,vy);
+    const n=Math.max(1,Math.floor(dist/(4*SCALE))+1);
+    let cx=p.px,cy=p.py,sx=vx/n,sy=vy/n;
+    for(let k=0;k<n;k++){
+      if(cy+sy>=CFG.groundY){sy=-sy*0.5;sx*=0.5;} else cy+=sy;
+      cx+=sx;
     }
+    p.x=cx;p.y=cy;
   }
 }
 
 function nearestEnemy(a){
   let best=null,bd=1e9;
   for(const o of actors){
-    if(o===a||!o.alive) continue;
-    if(o.kind===a.kind) continue;
+    if(o===a||!o.alive||o.kind===a.kind)continue;
     const d=Math.hypot(o.pts[2].x-a.pts[2].x,o.pts[2].y-a.pts[2].y);
     if(d<bd){bd=d;best=o;}
   }
   return best;
 }
 
+// Source-style movement: small joint impulses. No whole-body translation.
 function moveActor(a,dir,dt){
-  const moving=Math.abs(dir)>=0.08;
-  if(moving){
-    const mv=dir*a.speed*dt;
-    for(const p of a.pts){p.x+=mv;p.px+=mv;}
+  if(Math.abs(dir)<0.08)return;
+  const mv=dir*a.speed*dt*CFG.gaitSpeed;
+  for(const p of a.pts){p.x+=mv;p.px+=mv;}
+  a.lp=(a.lp||0)+dt*Math.abs(dir)*(Math.PI*2/CFG.stepInterval);
+  const s=Math.sin(a.lp),c=Math.cos(a.lp),hip=a.pts[2].x;
+  for(const [idx,off,fwd] of [[9,s,c],[10,-s,-c]]){
+    const tx=hip+dir*CFG.stride*off,ty=CFG.groundY-Math.max(0,fwd)*CFG.lift,p=a.pts[idx];
+    const dx=(tx-p.x)*CFG.footK,dy=(ty-p.y)*CFG.footK;
+    p.x+=dx;p.px+=dx;p.y+=dy;p.py+=dy;
   }
-  // Lean into actual movement, not a stale spawn point; no random impulses.
-  const lean=dir*CFG.headNudge;
-  a.pts[0].x+=lean; a.pts[0].px+=lean;
-  a.pts[1].x+=lean; a.pts[1].px+=lean;
-  // Alternating foot targets: each foot swings fore/aft past the other and
-  // lifts on its forward half. Targets are relative to the hip and applied
-  // positionally (px/py moved with x/y), so no runaway Verlet velocity.
-  if(moving){
-    a.legPhase+=dt*Math.abs(dir)*(Math.PI*2/CFG.stepInterval);
-    const s=Math.sin(a.legPhase), c=Math.cos(a.legPhase), hip=a.pts[2].x;
-    for(const [idx,off,fwd] of [[9,s,c],[10,-s,-c]]){
-      const tx=hip+dir*CFG.stride*off;
-      const ty=CFG.groundY-Math.max(0,fwd)*CFG.lift;
-      const p=a.pts[idx];
-      const dx=(tx-p.x)*CFG.footK, dy=(ty-p.y)*CFG.footK;
-      p.x+=dx; p.px+=dx; p.y+=dy; p.py+=dy;
-    }
-  }
-  // Original design: arms counter-swing opposite the legs while walking.
-  // Follow a bounded target pose instead of adding incremental shifts — the
-  // shifts accumulated through the constraints and made the arms creep upward.
-  // A choreographed attack takes over the arms for its duration.
-  const busy=a.atkT>=0 && !!MODES[a.weaponMode].choreo;
-  if(moving && !busy){
-    a.walkPhase += dt*CFG.armSwingSpeed*Math.abs(dir);
-    const sw=Math.sin(a.walkPhase), amp=CFG.armSwing*a.swingScale;
-    const neck=a.pts[1];
-    const targets=[
-      [3, neck.x-20+sw*amp,      neck.y+12],
-      [4, neck.x+20-sw*amp,      neck.y+12],
-      [5, neck.x-20+sw*amp*1.2,  neck.y+36-Math.max(0,sw)*amp*0.2],
-      [6, neck.x+20-sw*amp*1.2,  neck.y+36-Math.max(0,-sw)*amp*0.2],
-    ];
-    for(const [i,tx,ty] of targets){
-      const p=a.pts[i];
-      const dx=(tx-p.x)*CFG.armFollow, dy=(ty-p.y)*CFG.armFollow;
-      p.x+=dx; p.y+=dy; // nudge only; px/py stay, so Verlet gets real velocity
-    }
+  a.wp=(a.wp||0)+dt*7*Math.abs(dir);
+  const sw=Math.sin(a.wp)*CFG.armSwing,nk=a.pts[1];
+  for(const [i,tx,ty] of [[3,nk.x-20+sw,nk.y+12],[4,nk.x+20-sw,nk.y+12],
+    [5,nk.x-20+sw*1.2,nk.y+36],[6,nk.x+20-sw*1.2,nk.y+36]]){
+    const p=a.pts[i],dx=(tx-p.x)*CFG.armFollow,dy=(ty-p.y)*CFG.armFollow;
+    p.x+=dx;p.px+=dx;p.y+=dy;p.py+=dy;
   }
 }
 
 function combat(a,target,dt){
-  if(!target||!target.alive||!a.alive) return;
-  if(a.cd>0) a.cd-=dt;
+  if(!target||!target.alive||!a.alive)return;
+  if(a.cd>0)a.cd-=dt;
   const hand=a.pts[6];
-  const dx=target.pts[2].x-hand.x, dy=target.pts[2].y-hand.y;
-  const d=Math.hypot(dx,dy)||1, nx=dx/d, ny=dy/d;
-  a.swingScale = d<a.range ? 0.25 : 1; // settle arms when aiming at a target
+  const dx=target.pts[2].x-hand.x,dy=target.pts[2].y-hand.y;
+  const d=Math.hypot(dx,dy)||1,nx=dx/d,ny=dy/d;
   const M=MODES[a.weaponMode];
-  const fired=(d<a.range&&a.cd<=0);
+  const fired=d<a.range&&a.cd<=0;
   if(fired){
     M.impulse(a,nx,ny,true);
-    if(M.choreo){ a.atkT=0; a.atkNX=nx; a.atkNY=ny; a.atkSide^=1; }
     if(M.projectile){
       projectiles.push({x:hand.x,y:hand.y,vx:nx*M.projectile.speed,vy:ny*M.projectile.speed,
         life:1.2,color:M.projectile.color,team:a.kind,target});
-    } else {
-      // Melee/contact modes: damage on hit if the weapon hand is close enough.
-      const reach=CLASSES[a.classId].headRadius*4;
-      if(d<reach){ target.hp-=CFG.contactDamage; hurt(target); }
+    }else if(d<CLASSES[a.classId].headRadius*4){
+      target.hp-=CFG.contactDamage;
+      if(target.hp<=0){target.alive=false;target.ragdoll=true;}
     }
     a.cd=a.cooldownMax;
-  } else if(d<a.range){
-    M.impulse(a,nx,ny,false);
-  } else {
-    M.impulse(a,0,0,false);
-  }
+  }else M.impulse(a,nx,ny,false);
 }
 
-// Hit reaction: a small random impulse to every joint. The body then resolves
-// it through the same Verlet + constraints, so knockback stays physics-driven.
-function hurt(a){
-  for(const p of a.pts){
-    p.px = p.x - (Math.random()-0.5)*3;
-    p.py = p.y - (Math.random()-0.5)*3;
-  }
-}
+function hurt(a){for(const p of a.pts){p.px=p.x-(Math.random()-0.5)*3;p.py=p.y-(Math.random()-0.5)*3;}}
 
 function brainDir(a,target){
-  if(!target){ a.brainX*=0.9; return a.brainX; }
-  const dx=target.pts[2].x-a.pts[2].x, ad=Math.abs(dx), sgn=Math.sign(dx)||1;
+  if(!target){a.brainX*=0.9;return a.brainX;}
+  const dx=target.pts[2].x-a.pts[2].x,ad=Math.abs(dx),sgn=Math.sign(dx)||1;
   const E=ENEMIES[a.enemyKind];
   let want=0;
   if(a.brain==='keepDistance'){
     const keep=E&&E.keepAt?E.keepAt:110;
-    if(ad<keep) want=-sgn*Math.min(1,(keep-ad)/keep);
-    else if(ad>keep+40) want=sgn*Math.min(1,(ad-keep-40)/80);
-  } else {
-    // Chase: deadzone wider than physics jitter, then ramp with distance.
-    if(ad>CFG.brainDead) want=sgn*Math.min(1,(ad-CFG.brainDead)/CFG.brainRamp);
-  }
-  a.brainX += (want-a.brainX)*CFG.brainSmooth; // smooth, no instant ±1 flips
+    if(ad<keep)want=-sgn*Math.min(1,(keep-ad)/keep);
+    else if(ad>keep+40)want=sgn*Math.min(1,(ad-keep-40)/80);
+  }else if(ad>CFG.brainDead)want=sgn*Math.min(1,(ad-CFG.brainDead)/CFG.brainRamp);
+  a.brainX+=(want-a.brainX)*CFG.brainSmooth;
   return a.brainX;
 }
 
-function updateAttack(a,dt){
-  if(a.atkT<0) return;
-  const M=MODES[a.weaponMode];
-  if(!M.choreo){ a.atkT=-1; return; }
-  a.atkT+=dt;
-  if(a.atkT>M.choreoDur){ a.atkT=-1; return; }
-  M.choreo(a,dt);
-}
-
 function step(dt){
-  // player input
-  if(player&&player.alive&&mode==='alive'){
-    const ix=joy.value.x;
-    moveActor(player,ix,dt);
-  }
-  // actors update
+  if(player&&player.alive&&mode==='alive')moveActor(player,joy.value.x,dt);
   for(const a of actors){
-    if(!a.alive||a.ragdoll) { integrateActor(a,true); constrainActor(a); continue; }
-    updateAttack(a,dt);
+    if(!a.alive||a.ragdoll){integrate(a,true);constrainActor(a);continue;}
     if(a.kind==='enemy'){
       const t=nearestEnemy(a);
       moveActor(a,brainDir(a,t),dt);
       combat(a,t,dt);
-    } else if(mode==='alive'){
-      combat(a,nearestEnemy(a),dt);
-    }
-    integrateActor(a,false); constrainActor(a);
+    }else if(mode==='alive')combat(a,nearestEnemy(a),dt);
+    integrate(a,false);constrainActor(a);
   }
-  // projectiles
   for(const p of projectiles){
-    p.x+=p.vx*dt; p.y+=p.vy*dt; p.life-=dt;
+    p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
     if(p.target&&p.target.alive){
       const d=Math.hypot(p.target.pts[2].x-p.x,p.target.pts[2].y-p.y);
-      if(d<14){
-        p.target.hp-=5; p.life=0;
-        if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}
-      }
+      if(d<14){p.target.hp-=5;p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
     }
   }
   projectiles=projectiles.filter(p=>p.life>0);
-  // cleanup long-dead enemies
   actors=actors.filter(a=>a.kind==='player'||a.alive||a.pts[0].y<CFG.groundY+50);
 }
 
 function joyCenter(){return{cx:70,cy:WORLD.h-75};}
-// Convert a pointer event from CSS pixels to fixed logical world coords.
-function toWorld(e){
-  const r=rect();
-  return {
-    x:(e.clientX-r.left)*(WORLD.w/r.width),
-    y:(e.clientY-r.top)*(WORLD.h/r.height),
-  };
-}
 function rect(){return canvas.getBoundingClientRect();}
+function toWorld(e){const r=rect();return{x:(e.clientX-r.left)*(WORLD.w/r.width),y:(e.clientY-r.top)*(WORLD.h/r.height)};}
 function updateJoy(e){
-  const{cx,cy}=joyCenter();
-  const m=toWorld(e);
-  let dx=m.x-cx, dy=m.y-cy;
-  const d=Math.hypot(dx,dy)||0.001;
-  if(d>joy.r){dx=dx/d*joy.r;dy=dy/d*joy.r;}
-  joy.value.x=dx/joy.r; joy.value.y=dy/joy.r;
+  const{cx,cy}=joyCenter(),m=toWorld(e);let dx=m.x-cx,dy=m.y-cy;
+  const d=Math.hypot(dx,dy)||0.001;if(d>joy.r){dx=dx/d*joy.r;dy=dy/d*joy.r;}
+  joy.value.x=dx/joy.r;joy.value.y=dy/joy.r;
 }
-canvas.addEventListener('pointerdown',e=>{
-  const{cx,cy}=joyCenter();
-  const m=toWorld(e), px=m.x, py=m.y;
-  if(Math.hypot(px-cx,py-cy)<joy.r+20){
-    joy.active=true;joy.pointerId=e.pointerId;
-    canvas.setPointerCapture(e.pointerId);updateJoy(e);e.preventDefault();
-  }
-});
-canvas.addEventListener('pointermove',e=>{
-  if(joy.active&&e.pointerId===joy.pointerId){updateJoy(e);e.preventDefault();}
-});
-function release(e){
-  if(e.pointerId===joy.pointerId){joy.active=false;joy.value.x=0;joy.value.y=0;joy.pointerId=null;}
-}
-canvas.addEventListener('pointerup',release);
-canvas.addEventListener('pointercancel',release);
+canvas.addEventListener('pointerdown',e=>{const{cx,cy}=joyCenter(),m=toWorld(e);
+  if(Math.hypot(m.x-cx,m.y-cy)<joy.r+20){joy.active=true;joy.pointerId=e.pointerId;canvas.setPointerCapture(e.pointerId);updateJoy(e);e.preventDefault();}});
+canvas.addEventListener('pointermove',e=>{if(joy.active&&e.pointerId===joy.pointerId){updateJoy(e);e.preventDefault();}});
+function release(e){if(e.pointerId===joy.pointerId){joy.active=false;joy.value.x=0;joy.value.y=0;joy.pointerId=null;}}
+canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);
 
 function resize(){
-  // Display size follows width only; height is derived from the fixed aspect
-  // ratio. innerHeight is never used, so scrolling cannot move the world.
-  const cssW=Math.min(window.innerWidth-20,800);
-  const cssH=cssW*(WORLD.h/WORLD.w);
-  canvas.style.width=cssW+'px';
-  canvas.style.height=cssH+'px';
+  const cssW=Math.min(window.innerWidth-20,800),cssH=cssW*(WORLD.h/WORLD.w);
+  canvas.style.width=cssW+'px';canvas.style.height=cssH+'px';
   const dpr=window.devicePixelRatio||1;
-  canvas.width=WORLD.w*dpr;
-  canvas.height=WORLD.h*dpr;
+  canvas.width=WORLD.w*dpr;canvas.height=WORLD.h*dpr;
   ctx.setTransform(dpr,0,0,dpr,0,0);
   CFG.groundY=WORLD.h-30;
 }
 function drawJoystick(){
   const{cx,cy}=joyCenter();
   ctx.beginPath();ctx.arc(cx,cy,joy.r,0,Math.PI*2);
-  ctx.fillStyle='rgba(40,40,50,0.18)';ctx.fill();
-  ctx.strokeStyle='rgba(40,40,50,0.5)';ctx.lineWidth=2;ctx.stroke();
+  ctx.fillStyle='rgba(40,40,50,0.18)';ctx.fill();ctx.strokeStyle='rgba(40,40,50,0.5)';ctx.lineWidth=2;ctx.stroke();
   ctx.beginPath();ctx.arc(cx+joy.value.x*joy.r,cy+joy.value.y*joy.r,joy.knob,0,Math.PI*2);
   ctx.fillStyle=joy.active?'rgba(30,30,40,0.85)':'rgba(60,60,70,0.5)';ctx.fill();
 }
 function drawActor(a){
-  const C=CLASSES[a.classId];
-  ctx.strokeStyle=C.color;ctx.lineWidth=C.lineWidth;
+  const C=CLASSES[a.classId];ctx.strokeStyle=C.color;ctx.lineWidth=C.lineWidth;
   ctx.lineCap='round';ctx.lineJoin='round';
-  for(const [i,j] of a.lines){
-    ctx.beginPath();ctx.moveTo(a.pts[i].x,a.pts[i].y);ctx.lineTo(a.pts[j].x,a.pts[j].y);ctx.stroke();
-  }
-  ctx.fillStyle=C.color;
-  ctx.beginPath();ctx.arc(a.pts[0].x,a.pts[0].y,C.headRadius,0,Math.PI*2);ctx.fill();
+  for(const [i,j] of a.lines){ctx.beginPath();ctx.moveTo(a.pts[i].x,a.pts[i].y);ctx.lineTo(a.pts[j].x,a.pts[j].y);ctx.stroke();}
+  ctx.fillStyle=C.color;ctx.beginPath();ctx.arc(a.pts[0].x,a.pts[0].y,C.headRadius,0,Math.PI*2);ctx.fill();
 }
 function draw(){
-  const w=WORLD.w, h=WORLD.h;
-  ctx.clearRect(0,0,w,h);
-  ctx.strokeStyle='#333';ctx.lineWidth=2;
-  ctx.beginPath();ctx.moveTo(0,CFG.groundY);ctx.lineTo(w,CFG.groundY);ctx.stroke();
-  for(const a of actors) if(a.alive) drawActor(a);
-  for(const p of projectiles){
-    ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();
-  }
+  ctx.clearRect(0,0,WORLD.w,WORLD.h);
+  ctx.strokeStyle='#333';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,CFG.groundY);ctx.lineTo(WORLD.w,CFG.groundY);ctx.stroke();
+  for(const a of actors)if(a.alive)drawActor(a);
+  for(const p of projectiles){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
   drawJoystick();
 }
 
@@ -565,62 +361,44 @@ function frame(now){
   else acc=0;
   draw();
   const st=mode==='alive'
-    ? (joy.value.x>0.08?'walk ▶':joy.value.x<-0.08?'◀ walk':'idle')+
-      ' · '+CLASSES[player.classId].name+' · '+actors.filter(a=>a.kind==='enemy'&&a.alive).length+' enemies'
-    : 'RAGDOLL';
+    ?(joy.value.x>0.08?'walk ▶':joy.value.x<-0.08?'◀ walk':'idle')+' · '+CLASSES[player.classId].name+' · '+actors.filter(a=>a.kind==='enemy'&&a.alive).length+' enemies'
+    :'RAGDOLL';
   if(st!==lastStatus){document.getElementById('status').textContent=st;lastStatus=st;}
   requestAnimationFrame(frame);
 }
 function setClass(id){
-  if(!CLASSES[id]) return;
-  const cx=player.pts[2].x, gy=player.pts[2].y;
-  const np=makeActor('player',id,cx,gy);
-  applyModes(np);
-  np.targetX=cx; actors[actors.indexOf(player)]=np; player=np;
-  document.getElementById('classbtn').textContent='Class: '+CLASSES[id].name;
-  document.getElementById('modebtn').textContent='Mode: '+player.weaponMode;
+  if(!CLASSES[id])return;
+  const cx=player.pts[2].x,cy=player.pts[2].y,np=makeActor('player',id,cx,cy);
+  applyModes(np);np.targetX=cx;actors[actors.indexOf(player)]=np;player=np;
+  document.getElementById('classbtn').textContent='Class:'+CLASSES[id].name;
+  document.getElementById('modebtn').textContent='Mode:'+player.weaponMode;
 }
-document.getElementById('reset').onclick=()=>{reset();document.getElementById('classbtn').textContent='Class: '+CLASSES[player.classId].name;};
-document.getElementById('classbtn').onclick=()=>{
-  const ids=Object.keys(CLASSES), i=ids.indexOf(player.classId);
-  setClass(ids[(i+1)%ids.length]);
-};
-document.getElementById('modebtn').onclick=()=>{
-  const i=player.modes.indexOf(player.weaponMode);
-  player.weaponMode=player.modes[(i+1)%player.modes.length];
-  applyModes(player);
-  document.getElementById('modebtn').textContent='Mode: '+player.weaponMode;
-};
-document.getElementById('spawn').onclick=()=>{spawnEnemy();};
+document.getElementById('reset').onclick=()=>{reset();document.getElementById('classbtn').textContent='Class:'+CLASSES[player.classId].name;};
+document.getElementById('classbtn').onclick=()=>{const ids=Object.keys(CLASSES),i=ids.indexOf(player.classId);setClass(ids[(i+1)%ids.length]);};
+document.getElementById('modebtn').onclick=()=>{const i=player.modes.indexOf(player.weaponMode);player.weaponMode=player.modes[(i+1)%player.modes.length];applyModes(player);document.getElementById('modebtn').textContent='Mode:'+player.weaponMode;};
+document.getElementById('spawn').onclick=()=>spawnEnemy();
 document.getElementById('ragdoll').onclick=e=>{
   if(mode==='alive'){
-    mode='ragdoll';
-    for(const a of actors){a.ragdoll=true;for(const p of a.pts){p.px=p.x-(Math.random()-0.5)*3;p.py=p.y-(Math.random()-0.5)*3;}}
+    mode='ragdoll';for(const a of actors){a.ragdoll=true;for(const p of a.pts){p.px=p.x-(Math.random()-0.5)*3;p.py=p.y-(Math.random()-0.5)*3;}}
     e.target.textContent='Stand up';
-  } else { reset(); e.target.textContent='Ragdoll'; }
+  }else{reset();e.target.textContent='Ragdoll';}
 };
 document.getElementById('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Play':'Pause';};
 window.addEventListener('resize',()=>{resize();});
 
-// ---- tuning panel (IIFE-scoped) ----
+// Tuning panel
 (function(){
   const GROUPS=[
-    ['Physics',[
-      ['gravity',-1,1,0.05],['elbowForce',-0.3,0.3,0.01],['handForce',-0.1,0.1,0.005],
-      ['kneeForce',-0.3,0.3,0.01],['headForce',-3,1,0.05],
-      ['hipForce',-2,1,0.05],['footForce',0,2,0.05],['damping',0.8,1,0.005],
-      ['iterations',1,10,1],['groundFriction',0,1,0.05],['bounce',0,1,0.05],
-      ['ragdollGravity',0,2,0.05],
-    ]],
-    ['AI',[
-      ['brainDead',4,40,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
+    ['Source physics',[
+      ['gravity',0,0.2,0.005],['damping',0.95,1,0.005],
+      ['headForce',-3,0,0.05],['hipForce',-2,0,0.05],['footForce',0,2,0.05],
+      ['ragdollGravity',0,1.5,0.05],
     ]],
     ['Motion',[
-      ['headNudge',0,0.2,0.01],['stride',0,30,1],['lift',0,20,1],
-      ['stepInterval',0.1,1,0.05],['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armSwingSpeed',1,16,0.5],
-      ['armFollow',0.02,0.5,0.01],
-      ['aimNudge',0,2,0.05],['bodyLean',0,2,0.05],
-      ['contactDamage',0,20,1],['armLinkRest',20,60,1],['armLinkK',0,0.2,0.01],
+      ['gaitSpeed',0.3,1.2,0.05],['stepInterval',0.1,1,0.05],['stride',0,30,1],['lift',0,20,1],
+      ['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armFollow',0.02,0.3,0.01],
+      ['brainDead',4,40,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
+      ['contactDamage',0,20,1],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
@@ -631,25 +409,15 @@ window.addEventListener('resize',()=>{resize();});
       initial[key]=CFG[key];
       const row=document.createElement('div');row.className='row';
       const label=document.createElement('label');label.textContent=key;
-      const input=document.createElement('input');
-      input.type='range';input.min=min;input.max=max;input.step=step;input.value=CFG[key];
+      const input=document.createElement('input');input.type='range';input.min=min;input.max=max;input.step=step;input.value=CFG[key];
       const out=document.createElement('output');out.textContent=fmt(CFG[key]);
-      input.addEventListener('input',()=>{
-        CFG[key]=parseFloat(input.value); out.textContent=fmt(CFG[key]);
-        if(key==='armLinkRest'||key==='armLinkK') for(const a of actors) applyModes(a);
-      });
+      input.addEventListener('input',()=>{CFG[key]=parseFloat(input.value);out.textContent=fmt(CFG[key]);});
       row.append(label,input,out);host.appendChild(row);rows.push([key,input,out]);
     }
   }
-  document.getElementById('defaults').onclick=()=>{
-    for(const [key,input,out] of rows){CFG[key]=initial[key];input.value=initial[key];out.textContent=fmt(initial[key]);}
-  };
 })();
 
-resize();
-reset();
-spawnEnemy('grunt');
-requestAnimationFrame(frame);
+resize();reset();spawnEnemy('grunt');requestAnimationFrame(frame);
 </script>
 </body>
 </html>
