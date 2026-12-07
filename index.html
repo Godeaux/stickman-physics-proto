@@ -35,7 +35,7 @@
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.8</span>
+    <span id="ver">v2.9</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -122,7 +122,7 @@ const CFG={
   gravity:0.05, damping:0.99, headForce:-2, hipForce:-0.65, footForce:1.5,
   ragdollGravity:0.6, groundY:0,
   gaitSpeed:0.7, stepInterval:0.45, stride:14, lift:10, footK:0.4,
-  armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.3, flailHip:1,
+  armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.3, flailHip:1, footSmooth:0.6,
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6,
 };
@@ -161,7 +161,7 @@ function makeActor(kind,classId,cx,cy,enemyKind){
     speed:kind==='player'?C.stats.walkSpeed:(E?E.speed:40),
     range:C.stats.range,attackImpulse:C.stats.attackImpulse,cooldownMax:C.stats.cooldown,
     cd:0,targetX:cx,alive:true,ragdoll:false,
-    brainX:0,wp:0,lp:0,wt:0,
+    brainX:0,wp:0,lp:0,wt:0,sf:{},
   };
 }
 
@@ -243,9 +243,14 @@ function moveActor(a,dir,dt){
   for(const p of a.pts){p.x+=mv;p.px+=mv;}
   a.lp=(a.lp||0)+dt*Math.abs(dir)*(Math.PI*2/CFG.stepInterval);
   const s=Math.sin(a.lp),c=Math.cos(a.lp),hip=a.pts[2].x;
+  // Smooth the foot target itself before applying it. The raw target jumps at
+  // each phase boundary; easing toward it removes the sudden constraint
+  // correction that was spiking the hip velocity.
   for(const [idx,off,fwd] of [[9,s,c],[10,-s,-c]]){
-    const tx=hip+dir*CFG.stride*off,ty=CFG.groundY-Math.max(0,fwd)*CFG.lift,p=a.pts[idx];
-    const dx=(tx-p.x)*CFG.footK,dy=(ty-p.y)*CFG.footK;
+    const rawX=hip+dir*CFG.stride*off, rawY=CFG.groundY-Math.max(0,fwd)*CFG.lift;
+    const st=a.sf[idx]||(a.sf[idx]={x:rawX,y:rawY}), rate=1-CFG.footSmooth;
+    st.x+=(rawX-st.x)*rate; st.y+=(rawY-st.y)*rate;
+    const p=a.pts[idx],dx=(st.x-p.x)*CFG.footK,dy=(st.y-p.y)*CFG.footK;
     p.x+=dx;p.px+=dx;p.y+=dy;p.py+=dy;
   }
   // Source sa(): a punching weapon has no arm pose target. Instead the arms
@@ -412,6 +417,7 @@ function trackDebug(){
     ['foot10',Math.round(P[10].y),Math.round((P[10].y-P[10].py)*10)/10],
     ['legPh',(player.lp%(2*Math.PI)).toFixed(2),''],
     ['flailT',(player.wt||0).toFixed(2),''],
+    ['footSmooth',CFG.footSmooth.toFixed(2),''],
   ];
 }
 function drawDebug(){
@@ -486,6 +492,7 @@ window.addEventListener('resize',()=>{resize();});
       ['gaitSpeed',0.3,1.2,0.05],['stepInterval',0.1,1,0.05],['stride',0,30,1],['lift',0,20,1],
       ['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armFollow',0.02,0.3,0.01],
       ['flailForce',0,20,1],['flailInterval',0.1,1,0.05],['flailHip',0,3,0.5],
+      ['footSmooth',0,0.95,0.05],
       ['standoff',20,80,1],['actorSep',10,60,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
       ['contactDamage',0,20,1],['impulseScale',1,8,0.5],['jerkThreshold',2,10,0.5],
     ]],
