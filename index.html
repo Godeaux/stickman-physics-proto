@@ -35,7 +35,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 12</span>
+    <span id="ver">build 14</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -163,7 +163,8 @@ const WORLD={w:512,h:384};
 
 // Physics constants (scaled from source ~4.8px bone scale).
 const CFG={
-  gravity:0, limbForce:0.35, headForce:-1.0, hipForce:-0.5, footForce:1.5,
+  gravity:0, elbowForce:-0.05, handForce:0.01, kneeForce:0.05,
+  headForce:-2, hipForce:-0.65, footForce:1.5, // your tuned posture values
   damping:0.99, iterations:1, groundY:0, groundFriction:0.5, bounce:0.5,
   headNudge:0.02, stepImpulse:2, liftImpulse:1.5, stepInterval:0.45,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5,
@@ -243,8 +244,10 @@ function integrateActor(a, isRagdoll){
       if(i===0) f=CFG.headForce;
       else if(i===1) f=0;
       else if(i===2) f=CFG.hipForce;
+      else if(i===3||i===4) f=CFG.elbowForce;
+      else if(i===5||i===6) f=CFG.handForce;
+      else if(i===7||i===8) f=CFG.kneeForce;
       else if(i===9||i===10) f=CFG.footForce;
-      else f=CFG.limbForce;
     }
     const vx=(p.x-p.px)*CFG.damping, vy=(p.y-p.py)*CFG.damping;
     p.px=p.x; p.py=p.y;
@@ -513,7 +516,8 @@ window.addEventListener('resize',()=>{resize();});
 (function(){
   const GROUPS=[
     ['Physics',[
-      ['gravity',-1,1,0.05],['limbForce',-1,1,0.05],['headForce',-2,1,0.05],
+      ['gravity',-1,1,0.05],['elbowForce',-0.3,0.3,0.01],['handForce',-0.1,0.1,0.005],
+      ['kneeForce',-0.3,0.3,0.01],['headForce',-3,1,0.05],
       ['hipForce',-2,1,0.05],['footForce',0,2,0.05],['damping',0.8,1,0.005],
       ['iterations',1,10,1],['groundFriction',0,1,0.05],['bounce',0,1,0.05],
       ['ragdollGravity',0,2,0.05],
