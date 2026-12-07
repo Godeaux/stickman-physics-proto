@@ -34,7 +34,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">v2.5</span>
+    <span id="ver">v2.6</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -70,7 +70,7 @@ const CLASSES = {
 };
 
 const MODES = {
-  punch: {label:'punch', handRest:6, handK:0, projectile:null,
+  punch: {label:'punch', handRest:6, handK:0, flail:true, projectile:null,
     impulse(a,nx,ny,fired){
       if(!fired) return;
       // Follow the aim vector (head by default for humanoids). No pose target
@@ -121,7 +121,7 @@ const CFG={
   gravity:0.05, damping:0.99, headForce:-2, hipForce:-0.65, footForce:1.5,
   ragdollGravity:0.6, groundY:0,
   gaitSpeed:0.7, stepInterval:0.45, stride:14, lift:10, footK:0.4,
-  armSwing:5, armFollow:0.06,
+  armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.3, flailHip:1,
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5,
 };
@@ -160,7 +160,7 @@ function makeActor(kind,classId,cx,cy,enemyKind){
     speed:kind==='player'?C.stats.walkSpeed:(E?E.speed:40),
     range:C.stats.range,attackImpulse:C.stats.attackImpulse,cooldownMax:C.stats.cooldown,
     cd:0,targetX:cx,alive:true,ragdoll:false,
-    brainX:0,wp:0,lp:0,
+    brainX:0,wp:0,lp:0,wt:0,
   };
 }
 
@@ -247,12 +247,26 @@ function moveActor(a,dir,dt){
     const dx=(tx-p.x)*CFG.footK,dy=(ty-p.y)*CFG.footK;
     p.x+=dx;p.px+=dx;p.y+=dy;p.py+=dy;
   }
-  a.wp=(a.wp||0)+dt*7*Math.abs(dir);
-  const sw=Math.sin(a.wp)*CFG.armSwing,nk=a.pts[1];
-  for(const [i,tx,ty] of [[3,nk.x-20+sw,nk.y+12],[4,nk.x+20-sw,nk.y+12],
-    [5,nk.x-20+sw*1.2,nk.y+36],[6,nk.x+20-sw*1.2,nk.y+36]]){
-    const p=a.pts[i],dx=(tx-p.x)*CFG.armFollow,dy=(ty-p.y)*CFG.armFollow;
-    p.x+=dx;p.px+=dx;p.y+=dy;p.py+=dy;
+  // Source sa(): a punching weapon has no arm pose target. Instead the arms
+  // hang from the bone chain and get alternating velocity nudges on a timer,
+  // which makes them flail/swing as the actor walks.
+  if(MODES[a.weaponMode].flail){
+    a.wt-=dt*Math.abs(dir);
+    if(a.wt<=0){
+      a.wt=CFG.flailInterval;
+      const P=a.pts,F=CFG.flailForce,h5=P[5],h6=P[6];
+      if(dir>0){if(h5.x<h6.x){h5.x+=F;P[4].x-=F;}else{h6.x+=F;P[3].x-=F;}}
+      else{if(h5.x>h6.x){h5.x-=F;P[4].x+=F;}else{h6.x-=F;P[3].x+=F;}}
+      P[2].y+=CFG.flailHip;
+    }
+  }else{
+    a.wp=(a.wp||0)+dt*7*Math.abs(dir);
+    const sw=Math.sin(a.wp)*CFG.armSwing,nk=a.pts[1];
+    for(const [i,tx,ty] of [[3,nk.x-20+sw,nk.y+12],[4,nk.x+20-sw,nk.y+12],
+      [5,nk.x-20+sw*1.2,nk.y+36],[6,nk.x+20-sw*1.2,nk.y+36]]){
+      const p=a.pts[i],dx=(tx-p.x)*CFG.armFollow,dy=(ty-p.y)*CFG.armFollow;
+      p.x+=dx;p.px+=dx;p.y+=dy;p.py+=dy;
+    }
   }
 }
 
@@ -428,6 +442,7 @@ window.addEventListener('resize',()=>{resize();});
     ['Motion',[
       ['gaitSpeed',0.3,1.2,0.05],['stepInterval',0.1,1,0.05],['stride',0,30,1],['lift',0,20,1],
       ['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armFollow',0.02,0.3,0.01],
+      ['flailForce',0,20,1],['flailInterval',0.1,1,0.05],['flailHip',0,3,0.5],
       ['standoff',20,80,1],['actorSep',10,60,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
       ['contactDamage',0,20,1],['impulseScale',1,8,0.5],
     ]],
