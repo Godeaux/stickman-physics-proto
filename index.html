@@ -34,7 +34,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">v2.1</span>
+    <span id="ver">v2.2</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -75,15 +75,16 @@ const MODES = {
       if(!fired) return;
       // Follow the aim vector (head by default for humanoids). No pose target
       // or force change — just the impulse direction, so nothing lifts the body.
-      a.pts[5].x += nx*a.attackImpulse; a.pts[5].y += ny*a.attackImpulse;
-      a.pts[6].x += nx*a.attackImpulse; a.pts[6].y += ny*a.attackImpulse;
+      const p=a.attackImpulse*CFG.impulseScale;
+      a.pts[5].x += nx*p; a.pts[5].y += ny*p;
+      a.pts[6].x += nx*p; a.pts[6].y += ny*p;
     }},
   melee: {label:'melee', handRest:12, handK:0.5, projectile:null,
     impulse(a,nx,ny,fired){
       if(!fired) return;
-      a.pts[6].x += nx*a.attackImpulse;
-      a.pts[6].y += ny*a.attackImpulse;
-      a.pts[4].x += nx*a.attackImpulse*0.4;
+      const p=a.attackImpulse*CFG.impulseScale;
+      a.pts[6].x += nx*p; a.pts[6].y += ny*p;
+      a.pts[4].x += nx*p*0.4;
       a.pts[2].x -= nx*CFG.bodyLean;
     }},
   aimed: {label:'aimed', handRest:48, handK:0.02, projectile:{speed:260,color:'#333'},
@@ -122,7 +123,7 @@ const CFG={
   gaitSpeed:0.7, stepInterval:0.45, stride:14, lift:10, footK:0.4,
   armSwing:5, armFollow:0.06,
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
-  aimNudge:0.3, bodyLean:0.2, contactDamage:5,
+  aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:5,
 };
 
 const LINKS = [
@@ -428,7 +429,7 @@ window.addEventListener('resize',()=>{resize();});
       ['gaitSpeed',0.3,1.2,0.05],['stepInterval',0.1,1,0.05],['stride',0,30,1],['lift',0,20,1],
       ['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armFollow',0.02,0.3,0.01],
       ['standoff',20,80,1],['actorSep',10,60,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
-      ['contactDamage',0,20,1],
+      ['contactDamage',0,20,1],['impulseScale',1,8,0.5],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
