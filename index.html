@@ -34,7 +34,8 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">v2.6</span>
+    <button id="debugbtn">Debug on</button>
+    <span id="ver">v2.7</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -138,7 +139,7 @@ const START=[[0,-36],[0,-18],[0,0],[-20,-6],[20,-6],[-20,18],[20,18],
              [-10,22],[10,22],[-10,46],[10,46]];
 
 let actors=[],projectiles=[],player=null;
-let mode='alive',paused=false;
+let mode='alive',paused=false,debugOn=true;
 let joy={cx:70,cy:0,r:46,knob:18,active:false,pointerId:null,value:{x:0,y:0}};
 
 function makeSkeleton(cx,cy){
@@ -353,6 +354,7 @@ function step(dt){
   }
   projectiles=projectiles.filter(p=>p.life>0);
   actors=actors.filter(a=>a.kind==='player'||a.alive||a.pts[0].y<CFG.groundY+50);
+  if(debugOn&&player)trackDebug();
 }
 
 function joyCenter(){return{cx:70,cy:WORLD.h-75};}
@@ -390,12 +392,52 @@ function drawActor(a){
   for(const [i,j] of a.lines){ctx.beginPath();ctx.moveTo(a.pts[i].x,a.pts[i].y);ctx.lineTo(a.pts[j].x,a.pts[j].y);ctx.stroke();}
   ctx.fillStyle=C.color;ctx.beginPath();ctx.arc(a.pts[0].x,a.pts[0].y,C.headRadius,0,Math.PI*2);ctx.fill();
 }
+// Live diagnostics: frame-to-frame vertical velocity of the main joints.
+// A jerk shows as one joint's velocity jumping in a single frame.
+const dbg={hits:0,flash:0,prev:{},spike:'-',rows:[]};
+function trackDebug(){
+  const P=player.pts,keys={hip:2,head:0,f9:9,f10:10,h5:5,h6:6};
+  let spike='-',best=0;
+  for(const k in keys){
+    const i=keys[k],v=P[i].y-P[i].py,d=Math.abs(v-(dbg.prev[k]||0));
+    if(d>best){best=d;spike=k+' d'+Math.round(d*10)/10;}
+    dbg.prev[k]=v;
+  }
+  if(best>3){dbg.hits++;dbg.flash=15;dbg.spike=spike;}
+  if(dbg.flash>0)dbg.flash--;
+  dbg.rows=[
+    ['hipY', Math.round(P[2].y), Math.round((P[2].y-P[2].py)*10)/10],
+    ['headY',Math.round(P[0].y), Math.round((P[0].y-P[0].py)*10)/10],
+    ['foot9',Math.round(P[9].y), Math.round((P[9].y-P[9].py)*10)/10],
+    ['foot10',Math.round(P[10].y),Math.round((P[10].y-P[10].py)*10)/10],
+    ['legPh',(player.lp%(2*Math.PI)).toFixed(2),''],
+    ['flailT',(player.wt||0).toFixed(2),''],
+  ];
+}
+function drawDebug(){
+  const x=WORLD.w-162,y=6,w=156,h=132;
+  ctx.save();
+  ctx.fillStyle=dbg.flash>0?'rgba(255,225,225,0.94)':'rgba(255,255,255,0.9)';
+  ctx.fillRect(x,y,w,h);
+  ctx.strokeStyle=dbg.flash>0?'#c33':'#888';ctx.lineWidth=1;ctx.strokeRect(x,y,w,h);
+  ctx.fillStyle='#222';ctx.font='11px monospace';ctx.textBaseline='top';
+  ctx.fillText('LIVE DEBUG jerk:'+dbg.hits,x+6,y+6);
+  ctx.fillText('spike '+dbg.spike,x+6,y+20);
+  let yy=y+38;
+  for(const [k,v,vel] of dbg.rows){
+    ctx.fillText((k+'       ').slice(0,7)+' '+String(v).padStart(4,' ')+'  v'+String(vel).padStart(5,' '),x+6,yy);
+    yy+=14;
+  }
+  ctx.restore();
+}
+
 function draw(){
   ctx.clearRect(0,0,WORLD.w,WORLD.h);
   ctx.strokeStyle='#333';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,CFG.groundY);ctx.lineTo(WORLD.w,CFG.groundY);ctx.stroke();
   for(const a of actors)if(a.alive)drawActor(a);
   for(const p of projectiles){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
   drawJoystick();
+  if(debugOn)drawDebug();
 }
 
 const FIXED_DT=1/60;
@@ -429,6 +471,7 @@ document.getElementById('ragdoll').onclick=e=>{
   }else{reset();e.target.textContent='Ragdoll';}
 };
 document.getElementById('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Play':'Pause';};
+document.getElementById('debugbtn').onclick=e=>{debugOn=!debugOn;e.target.textContent=debugOn?'Debug on':'Debug off';};
 window.addEventListener('resize',()=>{resize();});
 
 // Tuning panel
