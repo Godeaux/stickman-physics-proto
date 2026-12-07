@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Stickman Physics — v1 source-faithful core</title>
 <style>
+  /* iOS Safari long-press selects text and shows a callout/highlight over the
+     whole screen. Disable selection, callout, and tap highlight everywhere. */
+  *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+    -webkit-tap-highlight-color:transparent;}
   html,body{margin:0;padding:0;background:#1b1b1f;color:#eee;
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   #wrap{display:flex;flex-direction:column;align-items:center;}
@@ -35,7 +39,7 @@
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.15</span>
+    <span id="ver">v2.16</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
