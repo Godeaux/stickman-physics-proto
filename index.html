@@ -73,8 +73,8 @@ const MODES = {
   punch: {label:'punch', handRest:6, handK:0, projectile:null,
     impulse(a,nx,ny,fired){
       if(!fired) return;
-      a.pts[5].x += nx*a.attackImpulse;
-      a.pts[6].x += nx*a.attackImpulse;
+      a.pts[5].x += nx*a.attackImpulse; a.pts[5].y += ny*a.attackImpulse;
+      a.pts[6].x += nx*a.attackImpulse; a.pts[6].y += ny*a.attackImpulse;
     }},
   melee: {label:'melee', handRest:12, handK:0.5, projectile:null,
     impulse(a,nx,ny,fired){
@@ -101,8 +101,10 @@ const MODES = {
 };
 
 const ENEMIES = {
-  grunt:{name:'Grunt',classId:'fighter',hp:20,brain:'chase',speed:45},
-  mage:{name:'Mage',classId:'magician',hp:12,brain:'keepDistance',speed:35,keepAt:110},
+  // aimAt: joint index attacks are aimed at. 0 = head (humanoid default).
+  // For a non-humanoid, set aimAt to its equivalent vital joint (2 = hip).
+  grunt:{name:'Grunt',classId:'fighter',hp:20,brain:'chase',speed:45,aimAt:0},
+  mage:{name:'Mage',classId:'magician',hp:12,brain:'keepDistance',speed:35,keepAt:110,aimAt:0},
 };
 
 const canvas=document.getElementById('c');
@@ -251,11 +253,16 @@ function moveActor(a,dir,dt){
   }
 }
 
+function aimPoint(a){
+  const E=a.enemyKind?ENEMIES[a.enemyKind]:null;
+  return a.pts[E&&E.aimAt!=null?E.aimAt:0]; // head by default
+}
+
 function combat(a,target,dt){
   if(!target||!target.alive||!a.alive)return;
   if(a.cd>0)a.cd-=dt;
-  const hand=a.pts[6];
-  const dx=target.pts[2].x-hand.x,dy=target.pts[2].y-hand.y;
+  const hand=a.pts[6], aim=aimPoint(target);
+  const dx=aim.x-hand.x,dy=aim.y-hand.y;
   const d=Math.hypot(dx,dy)||1,nx=dx/d,ny=dy/d;
   const M=MODES[a.weaponMode];
   const fired=d<a.range&&a.cd<=0;
@@ -302,7 +309,7 @@ function step(dt){
   for(const p of projectiles){
     p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
     if(p.target&&p.target.alive){
-      const d=Math.hypot(p.target.pts[2].x-p.x,p.target.pts[2].y-p.y);
+      const aim=aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
       if(d<14){p.target.hp-=5;p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
     }
   }
