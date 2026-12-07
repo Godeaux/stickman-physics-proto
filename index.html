@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Stickman Physics — Prototype 1</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #1b1b1f; color: #eee;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  #wrap { display: flex; flex-direction: column; align-items: center; }
+  canvas { background: #f4f1ea; touch-action: none; display: block; }
+  #bar { width: 100%; max-width: 800px; padding: 10px 14px; box-sizing: border-box;
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { background: #333; color: #eee; border: 1px solid #555; border-radius: 8px;
+    padding: 8px 12px; font-size: 15px; }
+  button:active { background: #555; }
+  #status { font-size: 13px; color: #aaa; margin-left: auto; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="bar">
+    <button id="reset">Reset</button>
+    <button id="pause">Pause</button>
+    <span id="status">flat ground · verlet · 0 iter</span>
+  </div>
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+// ----------------------------------------------------------------------------
+// CONFIG — tweak these numbers to feel the physics change.
+// ----------------------------------------------------------------------------
+const CFG = {
+  gravity:       900,   // pixels per second squared, pulling everything down
+  iterations:    3,     // constraint relaxation passes per frame
+  groundY:       0,     // set on resize (bottom-ish of canvas)
+  lineWidth:     4,
+  drag:          0.995, // slight damping so it settles instead of jittering
+};
+
+// ----------------------------------------------------------------------------
+// THE SKELETON
+// A point = {x, y, px, py, pinned}. px/py is the PREVIOUS position.
+// The difference (x - px) IS the velocity — that's Verlet integration.
+// A stick = [pointIndexA, pointIndexB, restLength].
+// ----------------------------------------------------------------------------
+let pts = [], sticks = [];
+
+function makeStickman(cx, cy) {
+  const p = (x, y) => ({ x, y, px: x, py: y, pinned: false });
+  // 9 joints: head, neck, shoulders L/R, hips L/R, elbows L/R, hands L/R, knees/feet
+  // Simpler: head(0), neck(1), hip(2), handL(3), handR(4), footL(5), footR(6), elbowL(7), elbowR(8), kneeL(9), kneeR(10)
+  pts = [
+    p(cx,      cy - 46), // 0 head
+    p(cx,      cy - 32), // 1 neck
+    p(cx,      cy),      // 2 hip
+    p(cx - 20, cy - 20), // 3 hand L
+    p(cx + 20, cy - 20), // 4 hand R
+    p(cx - 10, cy + 46), // 5 foot L
+    p(cx + 10, cy + 46), // 6 foot R
+    p(cx - 14, cy - 8),  // 7 elbow L
+    p(cx + 14, cy - 8),  // 8 elbow R
+    p(cx - 8,  cy + 23), // 9 knee L
+    p(cx + 8,  cy + 23), // 10 knee R
+  ];
+  const d = (a, b) => Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y);
+  sticks = [
+    [0,1,d(0,1)], [1,2,d(1,2)],           // spine
+    [1,7,d(1,7)], [7,3,d(7,3)],           // left arm
+    [1,8,d(1,8)], [8,4,d(8,4)],           // right arm
+    [2,9,d(2,9)], [9,5,d(9,5)],           // left leg
+    [2,10,d(2,10)], [10,6,d(10,6)],       // right leg
+  ];
+  // Remember the standing pose so we can pull back toward it each frame.
+  UPRIGHT = pts.map(p => ({ x: p.x, y: p.y }));
+}
+
+// ----------------------------------------------------------------------------
+// SIMULATION STEP
+// ----------------------------------------------------------------------------
+function integrate(dt) {
+  for (const p of pts) {
+    if (p.pinned) continue;
+    const vx = (p.x - p.px) * CFG.drag;
+    const vy = (p.y - p.py) * CFG.drag;
+    p.px = p.x; p.py = p.y;
+    p.x += vx;
+    p.y += vy + CFG.gravity * dt * dt;
+  }
+}
+
+function satisfyConstraints() {
+  for (let n = 0; n < CFG.iterations; n++) {
+    // Bone-length constraints: push/pull endpoints to the rest length.
+    for (const [a, b, len] of sticks) {
+      const A = pts[a], B = pts[b];
+      const dx = B.x - A.x, dy = B.y - A.y;
+      const dist = Math.hypot(dx, dy) || 0.001;
+      const diff = (dist - len) / dist; // how far off we are, as a ratio
+      const ox = dx * 0.5 * diff, oy = dy * 0.5 * diff;
+      if (!A.pinned) { A.x += ox; A.y += oy; }
+      if (!B.pinned) { B.x -= ox; B.y -= oy; }
+    }
+    // Ground constraint: no point may go below the floor.
+    for (const p of pts) {
+      if (p.y > CFG.groundY) {
+        p.y = CFG.groundY;
+        // friction: kill a bit of horizontal sliding on contact
+        p.px += (p.x - p.px) * 0.4;
+      }
+    }
+  }
+}
+
+// Hold the skeleton upright for prototype 1. This is the "intent layer"
+// from the spec in its simplest form: a target pose the body is pulled toward.
+// No walking yet — just enough "muscle" to stand. Remove this and it collapses
+// into a pure ragdoll heap (which is also a valid thing to look at).
+let UPRIGHT = null; // filled in by makeStickman
+function applyUpright(strength) {
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], t = UPRIGHT[i];
+    p.x += (t.x - p.x) * strength;
+    p.y += (t.y - p.y) * strength;
+  }
+}
+
+function step(dt) {
+  integrate(dt);
+  // Pull gently toward the standing pose so gravity doesn't flatten it.
+  // 0.08 = weak muscles (wobbly), 1.0 = rigid statue.
+  applyUpright(0.08);
+  satisfyConstraints();
+}
+
+// ----------------------------------------------------------------------------
+// RENDER
+// ----------------------------------------------------------------------------
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  const w = Math.min(window.innerWidth, 800);
+  const h = Math.min(Math.max(window.innerHeight - 60, 360), 600);
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  CFG.groundY = h - 30;
+}
+
+function draw() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+  // ground line
+  ctx.strokeStyle = '#333'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, CFG.groundY); ctx.lineTo(w, CFG.groundY); ctx.stroke();
+
+  ctx.strokeStyle = '#111'; ctx.lineWidth = CFG.lineWidth;
+  ctx.lineCap = 'round';
+  // draw bones
+  for (const [a, b] of sticks) {
+    ctx.beginPath();
+    ctx.moveTo(pts[a].x, pts[a].y);
+    ctx.lineTo(pts[b].x, pts[b].y);
+    ctx.stroke();
+  }
+  // head as a circle
+  ctx.fillStyle = '#111';
+  ctx.beginPath();
+  ctx.arc(pts[0].x, pts[0].y, 7, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// ----------------------------------------------------------------------------
+// LOOP
+// ----------------------------------------------------------------------------
+let last = performance.now(), paused = false;
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 1/30); // clamp so tab-switch doesn't explode
+  last = now;
+  if (!paused) step(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+document.getElementById('reset').onclick = () => {
+  resize();
+  makeStickman(canvas.clientWidth / 2, CFG.groundY - 60);
+};
+document.getElementById('pause').onclick = (e) => {
+  paused = !paused;
+  e.target.textContent = paused ? 'Play' : 'Pause';
+};
+window.addEventListener('resize', () => { resize(); });
+
+resize();
+makeStickman(canvas.clientWidth / 2, CFG.groundY - 60);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
