@@ -53,8 +53,10 @@ const CFG = {
   poseFollow:    0.55, // 1 = snap to generated pose; lower = softer
   subJoints:     2,
   // procedural knobs
-  gaitStiffness: 80,   // spring pulling gait toward its target (0 or 1)
-  gaitDamping:   11,   // velocity loss on that spring — lower = more bounce
+  moveStiffness:  80,  // how firmly you accelerate when the stick is pushed
+  moveDamping:    11,  // acceleration damping
+  brakeStiffness: 30,  // softer spring on release -> longer coast into idle
+  brakeDamping:   11,  // critically damped: coasts without reversing
   idleSpeed:     2.2,  // rad/s of the always-on breathing clock
   idleAmp:       1.5,  // px of breathing bob
   gestureSpeed:  8,    // rad/s of the class gesture clock
@@ -72,9 +74,10 @@ let cls = 'fighter'; // 'fighter' | 'magician'
 let walkPhase = 0;     // advances with movement
 let idlePhase = 0;     // always advances — breathing
 let gesturePhase = 0;  // always advances — class gesture
-// THE AMPLITUDE. Springs toward 1 when moving, 0 when still. Overshoots a
-// little, which is the "bouncy" settle you noticed in the source footage.
-let gait = 0, gaitVel = 0;
+// MOVEMENT has momentum now. A spring chases the joystick speed, so letting
+// go makes the figure drift to a stop instead of halting on the spot.
+// GAIT is derived from actual speed, so the status number matches the legs.
+let moveVel = 0, velAccel = 0, gait = 0;
 
 // Aim point for the arms. Tap/click anywhere on the canvas to move it.
 let aimTarget = { x: 0, y: 0 };
@@ -103,7 +106,7 @@ function makeStickman(cx, cy) {
   }
   targetX = cx;
   walkPhase = idlePhase = gesturePhase = 0;
-  gait = 0; gaitVel = 0;
+  moveVel = 0; velAccel = 0; gait = 0;
   aimTarget = { x: cx + 150, y: cy - 20 };
   mode = 'alive';
 }
@@ -138,24 +141,30 @@ function applyProceduralPose(dt) {
   const ix = joy.value.x;
   const moving = Math.abs(ix) >= 0.08;
 
-  // 1. Intent moves the figure along the ground.
-  if (moving) {
-    targetX += ix * CFG.walkSpeed * dt;
-    targetX = Math.max(40, Math.min(canvas.clientWidth-40, targetX));
-  }
+  // 1. The stick sets a target SPEED, not a position. A spring gives it
+  //    momentum: release and moveVel decays, so the body drifts to a stop.
+  const goalVel = moving ? ix * CFG.walkSpeed : 0;
+  // Accelerate firmly, but brake softly — that's what produces the coast.
+  const k = moving ? CFG.moveStiffness : CFG.brakeStiffness;
+  const c = moving ? CFG.moveDamping   : CFG.brakeDamping;
+  velAccel += (goalVel - moveVel) * k * dt;
+  velAccel -= velAccel * c * dt;
+  moveVel  += velAccel * dt;
 
-  // 2. Advance the clocks. Idle and gesture run always; walk only when moving.
+  let nextX = targetX + moveVel * dt;
+  const clampedX = Math.max(40, Math.min(canvas.clientWidth-40, nextX));
+  if (clampedX !== nextX) { moveVel *= 0.3; velAccel = 0; nextX = clampedX; }
+  targetX = nextX;
+
+  // 2. GAIT is now a readout of actual speed, not its own spring. That's why
+  //    the status number and the leg amplitude always agree with the body.
+  gait = Math.min(1, Math.abs(moveVel) / CFG.walkSpeed);
+
+  // 3. Clocks. Idle and gesture always run. Walk phase advances by real speed,
+  //    so the legs finish their step while the body coasts to rest.
   idlePhase    += dt * CFG.idleSpeed;
   gesturePhase += dt * CFG.gestureSpeed;
-  walkPhase    += dt * CFG.gaitSpeed * Math.abs(ix);
-
-  // 3. Spring the amplitude. This is the whole trick for smooth transitions:
-  //    the walk grows out of idle and settles back instead of snapping.
-  const goal = moving ? 1 : 0;
-  gaitVel += (goal - gait) * CFG.gaitStiffness * dt;
-  gaitVel -= gaitVel * CFG.gaitDamping * dt;
-  gait += gaitVel * dt;
-  gait = Math.max(-0.2, Math.min(1.2, gait)); // allow a little overshoot
+  walkPhase    += dt * CFG.gaitSpeed * gait;
 
   const s = Math.sin(walkPhase), c = Math.cos(walkPhase);
   const idle = Math.sin(idlePhase);
@@ -359,7 +368,7 @@ function frame(now) {
     while (acc>=FIXED_DT && n<5) { step(FIXED_DT); acc-=FIXED_DT; n++; }
   } else acc=0;
   draw();
-  const dir=joy.value.x<-0.08?'◀ walk':joy.value.x>0.08?'walk ▶':'idle';
+  const dir = moveVel < -1 ? '◀ walk' : moveVel > 1 ? 'walk ▶' : gait > 0.02 ? 'drifting' : 'idle';
   const st=mode==='alive'
     ? dir+' · '+cls+' · gait '+gait.toFixed(2)+' · stride '+Math.round(CFG.stride*gait)
     : 'RAGDOLL · verlet';
