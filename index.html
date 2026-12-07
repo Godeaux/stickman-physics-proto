@@ -35,7 +35,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 11</span>
+    <span id="ver">build 12</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -156,6 +156,11 @@ const ENEMIES = {
 const canvas=document.getElementById('c');
 const ctx=canvas.getContext('2d');
 
+// Fixed logical world. The display scales to fit the screen width, but the
+// physics/world coordinates NEVER change when the browser viewport changes
+// (mobile URL bar, scrolling, etc.). This is the stability fix.
+const WORLD={w:512,h:384};
+
 // Physics constants (scaled from source ~4.8px bone scale).
 const CFG={
   gravity:0, limbForce:0.35, headForce:-1.0, hipForce:-0.5, footForce:1.5,
@@ -209,7 +214,7 @@ function applyModes(a){
 
 function reset(){
   resize();
-  const cx=canvas.clientWidth/2, gy=CFG.groundY;
+  const cx=WORLD.w/2, gy=CFG.groundY;
   player=makeActor('player', Object.keys(CLASSES)[0], cx, gy-60);
   applyModes(player);
   actors=[player];
@@ -220,7 +225,7 @@ function reset(){
 function spawnEnemy(kind){
   const ek=kind||Object.keys(ENEMIES)[0];
   const E=ENEMIES[ek]; if(!E) return;
-  const x=canvas.clientWidth-60-Math.random()*80;
+  const x=WORLD.w-60-Math.random()*80;
   const a=makeActor('enemy',E.classId,x,CFG.groundY-60,ek);
   applyModes(a); actors.push(a);
 }
@@ -381,18 +386,27 @@ function step(dt){
   actors=actors.filter(a=>a.kind==='player'||a.alive||a.pts[0].y<CFG.groundY+50);
 }
 
-function joyCenter(){return{cx:70,cy:canvas.clientHeight-75};}
+function joyCenter(){return{cx:70,cy:WORLD.h-75};}
+// Convert a pointer event from CSS pixels to fixed logical world coords.
+function toWorld(e){
+  const r=rect();
+  return {
+    x:(e.clientX-r.left)*(WORLD.w/r.width),
+    y:(e.clientY-r.top)*(WORLD.h/r.height),
+  };
+}
 function rect(){return canvas.getBoundingClientRect();}
 function updateJoy(e){
   const{cx,cy}=joyCenter();
-  let dx=e.clientX-rect().left-cx, dy=e.clientY-rect().top-cy;
+  const m=toWorld(e);
+  let dx=m.x-cx, dy=m.y-cy;
   const d=Math.hypot(dx,dy)||0.001;
   if(d>joy.r){dx=dx/d*joy.r;dy=dy/d*joy.r;}
   joy.value.x=dx/joy.r; joy.value.y=dy/joy.r;
 }
 canvas.addEventListener('pointerdown',e=>{
   const{cx,cy}=joyCenter();
-  const px=e.clientX-rect().left, py=e.clientY-rect().top;
+  const m=toWorld(e), px=m.x, py=m.y;
   if(Math.hypot(px-cx,py-cy)<joy.r+20){
     joy.active=true;joy.pointerId=e.pointerId;
     canvas.setPointerCapture(e.pointerId);updateJoy(e);e.preventDefault();
@@ -408,13 +422,17 @@ canvas.addEventListener('pointerup',release);
 canvas.addEventListener('pointercancel',release);
 
 function resize(){
-  const w=Math.min(window.innerWidth,800);
-  const h=Math.min(Math.max(window.innerHeight-60,360),600);
-  canvas.style.width=w+'px';canvas.style.height=h+'px';
+  // Display size follows width only; height is derived from the fixed aspect
+  // ratio. innerHeight is never used, so scrolling cannot move the world.
+  const cssW=Math.min(window.innerWidth-20,800);
+  const cssH=cssW*(WORLD.h/WORLD.w);
+  canvas.style.width=cssW+'px';
+  canvas.style.height=cssH+'px';
   const dpr=window.devicePixelRatio||1;
-  canvas.width=w*dpr;canvas.height=h*dpr;
+  canvas.width=WORLD.w*dpr;
+  canvas.height=WORLD.h*dpr;
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  CFG.groundY=h-30;
+  CFG.groundY=WORLD.h-30;
 }
 function drawJoystick(){
   const{cx,cy}=joyCenter();
@@ -435,8 +453,8 @@ function drawActor(a){
   ctx.beginPath();ctx.arc(a.pts[0].x,a.pts[0].y,C.headRadius,0,Math.PI*2);ctx.fill();
 }
 function draw(){
-  const w=canvas.clientWidth;
-  ctx.clearRect(0,0,w,canvas.clientHeight);
+  const w=WORLD.w, h=WORLD.h;
+  ctx.clearRect(0,0,w,h);
   ctx.strokeStyle='#333';ctx.lineWidth=2;
   ctx.beginPath();ctx.moveTo(0,CFG.groundY);ctx.lineTo(w,CFG.groundY);ctx.stroke();
   for(const a of actors) if(a.alive) drawActor(a);
