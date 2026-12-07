@@ -145,9 +145,9 @@ function applyProceduralPose(dt) {
   //    momentum: release and moveVel decays, so the body drifts to a stop.
   const goalVel = moving ? ix * CFG.walkSpeed : 0;
   // Accelerate firmly, but brake softly — that's what produces the coast.
-  const k = moving ? CFG.moveStiffness : CFG.brakeStiffness;
+  const stiff = moving ? CFG.moveStiffness : CFG.brakeStiffness;
   const damp = moving ? CFG.moveDamping : CFG.brakeDamping;
-  velAccel += (goalVel - moveVel) * k * dt;
+  velAccel += (goalVel - moveVel) * stiff * dt;
   velAccel -= velAccel * damp * dt;
   moveVel  += velAccel * dt;
 
