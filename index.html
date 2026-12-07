@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — Prototype 2</title>
+<title>Stickman Physics — Prototype 3</title>
 <style>
   html, body { margin: 0; padding: 0; background: #1b1b1f; color: #eee;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -21,246 +21,279 @@
 <div id="wrap">
   <div id="bar">
     <button id="reset">Reset</button>
+    <button id="classbtn">Class: Fighter</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="status">flat ground · authored pose</span>
+    <span id="status">idle · gait 0.00</span>
   </div>
   <canvas id="c"></canvas>
 </div>
 
 <script>
 // ----------------------------------------------------------------------------
-// TWO MODES
-//   alive   — an authored pose drives the joints. Clean, readable, Stick Ranger
-//             style. Physics is only a light follow-lag, not the driver.
-//   ragdoll — cut the pose. Pure Verlet: gravity + bone lengths + ground.
-//             This is where the floppy physics lives.
+// PROCEDURAL ANIMATION
+// No keyframes, no physics-driven walk. A set of never-stopping CLOCKS (phases)
+// generate the pose every frame; an AMPLITUDE value decides how much each
+// clock affects the pose. Easing that amplitude is what makes walk blend into
+// idle smoothly. Verlet physics is kept only for the ragdoll button.
 // ----------------------------------------------------------------------------
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 
 const CFG = {
-  gravity:     900,   // px/s^2 — only used in ragdoll mode
-  iterations:  8,     // bone-length relaxation passes in ragdoll mode
-  groundY:     0,     // set on resize
-  lineWidth:   11,    // thick marker stroke
-  headRadius:  16,    // big solid circle head
-  drag:        0.88,  // velocity bleed in ragdoll mode
-  walkSpeed:   70,    // px/s the authored pose slides along the ground
-  stride:      14,    // how far the feet swing fore/aft in the walk cycle
-  gaitSpeed:   7,     // radians/s of the walk cycle
-  poseFollow:  0.5,   // 1 = snap exactly to pose, lower = softer follow
-  subJoints:   2,     // extra points per bone (smooth polyline rendering)
+  gravity:       900,  // ragdoll only
+  iterations:    8,    // ragdoll only
+  groundY:       0,
+  lineWidth:     11,
+  headRadius:    16,
+  drag:          0.88, // ragdoll only
+  walkSpeed:     70,   // px/s the figure slides
+  stride:        14,   // MAX forward/back foot swing (scaled by gait)
+  gaitSpeed:     7,    // rad/s of the walk clock
+  poseFollow:    0.55, // 1 = snap to generated pose; lower = softer
+  subJoints:     2,
+  // procedural knobs
+  gaitStiffness: 80,   // spring pulling gait toward its target (0 or 1)
+  gaitDamping:   11,   // velocity loss on that spring — lower = more bounce
+  idleSpeed:     2.2,  // rad/s of the always-on breathing clock
+  idleAmp:       1.5,  // px of breathing bob
+  gestureSpeed:  8,    // rad/s of the class gesture clock
 };
 
 // Named joints: 0 head, 1 neck, 2 hip, 3/4 hands L/R, 5/6 feet L/R,
-// 7/8 elbows L/R, 9/10 knees L/R. The rest are intermediate render points.
+// 7/8 elbows L/R, 9/10 knees L/R.
 const NAMED = 11;
 let pts = [], sticks = [], boneChains = [];
-let targetX = 0, gaitPhase = 0;
+let targetX = 0;
 let mode = 'alive';
+let cls = 'fighter'; // 'fighter' | 'magician'
 
-// Authored standing pose, offsets relative to the hip.
-// Arms hang down; legs are slightly apart. This is the shape we aim at.
-const POSE = [
-  [0,   -50], // head
-  [0,   -36], // neck / shoulders
-  [0,     0], // hip
-  [-15,  12], // hand L
-  [ 15,  12], // hand R
-  [-11,  50], // foot L
-  [ 11,  50], // foot R
-  [-13, -14], // elbow L
-  [ 13, -14], // elbow R
-  [ -9,  25], // knee L
-  [  9,  25], // knee R
-];
+// THE CLOCKS. These never stop; they just get scaled up or down.
+let walkPhase = 0;     // advances with movement
+let idlePhase = 0;     // always advances — breathing
+let gesturePhase = 0;  // always advances — class gesture
+// THE AMPLITUDE. Springs toward 1 when moving, 0 when still. Overshoots a
+// little, which is the "bouncy" settle you noticed in the source footage.
+let gait = 0, gaitVel = 0;
+
+// Aim point for the arms. Tap/click anywhere on the canvas to move it.
+let aimTarget = { x: 0, y: 0 };
 
 function makeStickman(cx, cy) {
   const p = (x, y) => ({ x, y, px: x, py: y, pinned: false });
-  pts = POSE.map(([dx, dy]) => p(cx + dx, cy + dy));
-
+  const P = [
+    [0,-50],[0,-36],[0,0],[-15,12],[15,12],[-11,50],[11,50],
+    [-13,-14],[13,-14],[-9,25],[9,25],
+  ];
+  pts = P.map(([dx,dy]) => p(cx+dx, cy+dy));
   const bones = [
-    [0,1], [1,2],
-    [1,7], [7,3],
-    [1,8], [8,4],
-    [2,9], [9,5],
-    [2,10], [10,6],
+    [0,1],[1,2],[1,7],[7,3],[1,8],[8,4],[2,9],[9,5],[2,10],[10,6],
   ];
   sticks = []; boneChains = [];
-  for (const [a, b] of bones) {
-    const A = pts[a], B = pts[b];
-    const len = Math.hypot(B.x - A.x, B.y - A.y) / (CFG.subJoints + 1);
-    let prev = a;
-    const chain = [a];
-    for (let s = 1; s <= CFG.subJoints; s++) {
-      const t = s / (CFG.subJoints + 1);
-      const idx = pts.length;
-      pts.push(p(A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t));
-      sticks.push([prev, idx, len]);
-      chain.push(idx);
-      prev = idx;
+  for (const [a,b] of bones) {
+    const A=pts[a], B=pts[b];
+    const len = Math.hypot(B.x-A.x, B.y-A.y)/(CFG.subJoints+1);
+    let prev=a; const chain=[a];
+    for (let s=1;s<=CFG.subJoints;s++) {
+      const t=s/(CFG.subJoints+1), idx=pts.length;
+      pts.push(p(A.x+(B.x-A.x)*t, A.y+(B.y-A.y)*t));
+      sticks.push([prev,idx,len]); chain.push(idx); prev=idx;
     }
-    sticks.push([prev, b, len]);
-    chain.push(b);
-    boneChains.push(chain);
+    sticks.push([prev,b,len]); chain.push(b); boneChains.push(chain);
   }
-
   targetX = cx;
-  gaitPhase = 0;
+  walkPhase = idlePhase = gesturePhase = 0;
+  gait = 0; gaitVel = 0;
+  aimTarget = { x: cx + 150, y: cy - 20 };
   mode = 'alive';
 }
 
 // ----------------------------------------------------------------------------
-// ALIVE — author a clean pose from the joystick, then follow it softly.
-// No gravity here, so the torso can never squash.
+// TWO-BONE IK — aim a limb at a point by solving where the elbow goes.
+// Given shoulder S, target T, upper arm U and forearm F:
+//   d = distance to target (clamped to reach)
+//   a = how far along S->T the elbow sits (law of cosines)
+//   h = perpendicular offset  -> the elbow "bend"
 // ----------------------------------------------------------------------------
-function applyAlivePose(dt) {
+function aimArm(sx, sy, tx, ty, upper, fore, bend) {
+  let dx = tx-sx, dy = ty-sy;
+  let d = Math.hypot(dx,dy) || 0.001;
+  const reach = (upper+fore)*0.98;
+  if (d > reach) { dx = dx/d*reach; dy = dy/d*reach; d = reach; }
+  const a = (upper*upper - fore*fore + d*d)/(2*d);
+  const h = Math.sqrt(Math.max(0, upper*upper - a*a));
+  const nx = dx/d, ny = dy/d;          // unit vector toward target
+  const px = -ny, py = nx;             // perpendicular
+  return {
+    ex: sx + nx*a + px*h*bend,          // elbow
+    ey: sy + ny*a + py*h*bend,
+    hx: sx + dx, hy: sy + dy,          // hand
+  };
+}
+
+// ----------------------------------------------------------------------------
+// THE PROCEDURAL POSE GENERATOR
+// ----------------------------------------------------------------------------
+function applyProceduralPose(dt) {
   const ix = joy.value.x;
   const moving = Math.abs(ix) >= 0.08;
+
+  // 1. Intent moves the figure along the ground.
   if (moving) {
     targetX += ix * CFG.walkSpeed * dt;
-    gaitPhase += CFG.gaitSpeed * dt;
-    targetX = Math.max(40, Math.min(canvas.clientWidth - 40, targetX));
+    targetX = Math.max(40, Math.min(canvas.clientWidth-40, targetX));
   }
-  const s = Math.sin(gaitPhase);
-  const c = Math.cos(gaitPhase);
+
+  // 2. Advance the clocks. Idle and gesture run always; walk only when moving.
+  idlePhase    += dt * CFG.idleSpeed;
+  gesturePhase += dt * CFG.gestureSpeed;
+  walkPhase    += dt * CFG.gaitSpeed * Math.abs(ix);
+
+  // 3. Spring the amplitude. This is the whole trick for smooth transitions:
+  //    the walk grows out of idle and settles back instead of snapping.
+  const goal = moving ? 1 : 0;
+  gaitVel += (goal - gait) * CFG.gaitStiffness * dt;
+  gaitVel -= gaitVel * CFG.gaitDamping * dt;
+  gait += gaitVel * dt;
+  gait = Math.max(-0.2, Math.min(1.2, gait)); // allow a little overshoot
+
+  const s = Math.sin(walkPhase), c = Math.cos(walkPhase);
+  const idle = Math.sin(idlePhase);
   const crouch  = Math.max(0,  joy.value.y);
   const stretch = Math.max(0, -joy.value.y);
-  const stride = moving ? CFG.stride : 0;
-
   const hipX = targetX;
-  const hipY = CFG.groundY - 50
-             + (moving ? Math.abs(c) * 2 : 0)   // tiny walk bob
-             + crouch * 18 - stretch * 8;
+  // idle breathing is always there; walk bob fades in with gait
+  const hipY = CFG.groundY - 50 + idle*CFG.idleAmp
+             + Math.abs(c)*2*gait + crouch*18 - stretch*8;
 
-  // Feet alternate fore/aft and lift slightly while swinging.
-  const footLX = hipX - 11 + s * stride;
-  const footRX = hipX + 11 - s * stride;
-  const footLY = CFG.groundY - Math.max(0,  c) * 5;
-  const footRY = CFG.groundY - Math.max(0, -c) * 5;
+  // 4. Feet: amplitude is scaled by gait, so stride eases in and out.
+  const stride = CFG.stride * gait;
+  const footLX = hipX - 11 + s*stride;
+  const footRX = hipX + 11 - s*stride;
+  const footLY = CFG.groundY - Math.max(0, c)*5*Math.abs(gait);
+  const footRY = CFG.groundY - Math.max(0,-c)*5*Math.abs(gait);
+
+  // 5. Arms: two different generators, chosen by class.
+  const sx = hipX, sy = hipY - 36; // shoulder = neck
+  let handL, handR, elbowL, elbowR;
+  if (cls === 'fighter') {
+    // Left arm: plain counter-swing with the walk.
+    handL  = [hipX - 15 - s*5*gait, hipY + 12];
+    elbowL = [hipX - 13 - s*2*gait, hipY - 14];
+    // Right arm: IK aim at the target, plus a swing arc from the gesture clock.
+    const ang = Math.sin(gesturePhase) * 0.35;
+    const rx = aimTarget.x-sx, ry = aimTarget.y-sy;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const tx = sx + rx*ca - ry*sa;
+    const ty = sy + rx*sa + ry*ca;
+    const arm = aimArm(sx, sy, tx, ty, 23, 26, -1);
+    elbowR = [arm.ex, arm.ey]; handR = [arm.hx, arm.hy];
+  } else {
+    // Magician: both hands wave in a small circle facing the target.
+    let dx = aimTarget.x-sx, dy = aimTarget.y-sy;
+    const d = Math.hypot(dx,dy) || 1;
+    const nx = dx/d, ny = dy/d, px = -ny, py = nx;
+    const wave = Math.sin(gesturePhase) * 9;
+    const bx = sx + nx*22, by = sy + ny*22;
+    handL  = [bx + px*wave, by + py*wave];
+    handR  = [bx - px*wave, by - py*wave];
+    elbowL = [sx + nx*11 + px*wave*0.5, sy + ny*11 + py*wave*0.5];
+    elbowR = [sx + nx*11 - px*wave*0.5, sy + ny*11 - py*wave*0.5];
+  }
 
   const pose = [
-    [hipX, hipY - 50],                       // head
-    [hipX, hipY - 36],                       // neck
-    [hipX, hipY],                            // hip
-    [hipX - 15 - s * 5, hipY + 12],          // hand L — hangs down
-    [hipX + 15 + s * 5, hipY + 12],          // hand R
-    [footLX, footLY],                        // foot L
-    [footRX, footRY],                        // foot R
-    [hipX - 13 - s * 2, hipY - 14],          // elbow L
-    [hipX + 13 + s * 2, hipY - 14],          // elbow R
-    [(hipX + footLX) / 2 - 3 - crouch * 6, (hipY + footLY) / 2], // knee L
-    [(hipX + footRX) / 2 - 3 + crouch * 6, (hipY + footRY) / 2], // knee R
+    [hipX, hipY-50], [hipX, hipY-36], [hipX, hipY],
+    handL, handR, [footLX,footLY], [footRX,footRY],
+    elbowL, elbowR,
+    [(hipX+footLX)/2 - 3 - crouch*6, (hipY+footLY)/2],
+    [(hipX+footRX)/2 - 3 + crouch*6, (hipY+footRY)/2],
   ];
 
   const k = CFG.poseFollow;
-  for (let i = 0; i < NAMED; i++) {
+  for (let i=0;i<NAMED;i++) {
     const p = pts[i];
-    p.x += (pose[i][0] - p.x) * k;
-    p.y += (pose[i][1] - p.y) * k;
-    p.px = p.x; p.py = p.y; // no velocity while alive
+    p.x += (pose[i][0]-p.x)*k;
+    p.y += (pose[i][1]-p.y)*k;
+    p.px = p.x; p.py = p.y;
   }
-
-  // Intermediate points sit exactly on the straight bone — no sag, no jag.
   for (const chain of boneChains) {
-    const A = pts[chain[0]], B = pts[chain[chain.length - 1]];
-    for (let j = 1; j < chain.length - 1; j++) {
-      const t = j / (chain.length - 1);
-      const p = pts[chain[j]];
-      p.x = A.x + (B.x - A.x) * t;
-      p.y = A.y + (B.y - A.y) * t;
+    const A=pts[chain[0]], B=pts[chain[chain.length-1]];
+    for (let j=1;j<chain.length-1;j++) {
+      const t=j/(chain.length-1), p=pts[chain[j]];
+      p.x = A.x+(B.x-A.x)*t; p.y = A.y+(B.y-A.y)*t;
       p.px = p.x; p.py = p.y;
     }
   }
 }
 
 // ----------------------------------------------------------------------------
-// RAGDOLL — no pose targets. Gravity, bone lengths, ground. Floppy.
+// RAGDOLL — cut the pose clocks, hand the body to Verlet.
 // ----------------------------------------------------------------------------
 function enterRagdoll() {
   mode = 'ragdoll';
   for (const p of pts) {
-    p.px = p.x - (Math.random() - 0.5) * 2;
-    p.py = p.y - (Math.random() - 0.5) * 2;
+    p.px = p.x - (Math.random()-0.5)*2;
+    p.py = p.y - (Math.random()-0.5)*2;
   }
 }
-
 function integrate(dt) {
   for (const p of pts) {
     if (p.pinned) continue;
-    const vx = (p.x - p.px) * CFG.drag;
-    const vy = (p.y - p.py) * CFG.drag;
-    p.px = p.x; p.py = p.y;
-    p.x += vx;
-    p.y += vy + CFG.gravity * dt * dt;
+    const vx=(p.x-p.px)*CFG.drag, vy=(p.y-p.py)*CFG.drag;
+    p.px=p.x; p.py=p.y;
+    p.x += vx; p.y += vy + CFG.gravity*dt*dt;
   }
 }
-
 function satisfyConstraints() {
-  for (let n = 0; n < CFG.iterations; n++) {
-    for (const [a, b, len] of sticks) {
-      const A = pts[a], B = pts[b];
-      const dx = B.x - A.x, dy = B.y - A.y;
-      const dist = Math.hypot(dx, dy) || 0.001;
-      const diff = (dist - len) / dist;
-      const ox = dx * 0.5 * diff, oy = dy * 0.5 * diff;
-      if (!A.pinned) { A.x += ox; A.y += oy; }
-      if (!B.pinned) { B.x -= ox; B.y -= oy; }
+  for (let n=0;n<CFG.iterations;n++) {
+    for (const [a,b,len] of sticks) {
+      const A=pts[a], B=pts[b];
+      const dx=B.x-A.x, dy=B.y-A.y, dist=Math.hypot(dx,dy)||0.001;
+      const diff=(dist-len)/dist, ox=dx*0.5*diff, oy=dy*0.5*diff;
+      if (!A.pinned) { A.x+=ox; A.y+=oy; }
+      if (!B.pinned) { B.x-=ox; B.y-=oy; }
     }
-    for (const p of pts) {
-      if (p.y > CFG.groundY) p.y = CFG.groundY;
-    }
+    for (const p of pts) if (p.y > CFG.groundY) p.y = CFG.groundY;
   }
-  for (const p of pts) {
-    if (p.y >= CFG.groundY) p.px += (p.x - p.px) * 0.4; // ground friction
-  }
+  for (const p of pts) if (p.y >= CFG.groundY) p.px += (p.x-p.px)*0.4;
 }
-
 function step(dt) {
-  if (mode === 'alive') applyAlivePose(dt);
+  if (mode === 'alive') applyProceduralPose(dt);
   else { integrate(dt); satisfyConstraints(); }
 }
 
 // ----------------------------------------------------------------------------
-// JOYSTICK — Pointer Events, so touch and mouse both work.
+// INPUT — joystick bottom-left; tap/drag elsewhere moves the aim point.
 // ----------------------------------------------------------------------------
-const joy = {
-  cx: 70, cy: 0, r: 46, knob: 18,
-  active: false, pointerId: null,
-  value: { x: 0, y: 0 },
-};
-function joyCenter() { return { cx: 70, cy: canvas.clientHeight - 75 }; }
+const joy = { cx:70, cy:0, r:46, knob:18, active:false, pointerId:null, value:{x:0,y:0} };
+function joyCenter() { return { cx:70, cy:canvas.clientHeight-75 }; }
 function canvasRect() { return canvas.getBoundingClientRect(); }
 function updateJoy(e) {
-  const { cx, cy } = joyCenter();
-  let dx = e.clientX - canvasRect().left - cx;
-  let dy = e.clientY - canvasRect().top  - cy;
-  const dist = Math.hypot(dx, dy) || 0.001;
-  if (dist > joy.r) { dx = dx / dist * joy.r; dy = dy / dist * joy.r; }
-  joy.value.x = dx / joy.r;
-  joy.value.y = dy / joy.r;
+  const {cx,cy}=joyCenter();
+  let dx=e.clientX-canvasRect().left-cx, dy=e.clientY-canvasRect().top-cy;
+  const dist=Math.hypot(dx,dy)||0.001;
+  if (dist>joy.r) { dx=dx/dist*joy.r; dy=dy/dist*joy.r; }
+  joy.value.x=dx/joy.r; joy.value.y=dy/joy.r;
 }
 canvas.addEventListener('pointerdown', (e) => {
-  const { cx, cy } = joyCenter();
-  const px = e.clientX - canvasRect().left;
-  const py = e.clientY - canvasRect().top;
-  if (Math.hypot(px - cx, py - cy) < joy.r + 20) {
-    joy.active = true;
-    joy.pointerId = e.pointerId;
-    canvas.setPointerCapture(e.pointerId);
-    updateJoy(e);
-    e.preventDefault();
+  const {cx,cy}=joyCenter();
+  const px=e.clientX-canvasRect().left, py=e.clientY-canvasRect().top;
+  if (Math.hypot(px-cx,py-cy) < joy.r+20) {
+    joy.active=true; joy.pointerId=e.pointerId;
+    canvas.setPointerCapture(e.pointerId); updateJoy(e); e.preventDefault();
+  } else if (mode === 'alive') {
+    aimTarget = { x:px, y:py };
   }
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (joy.active && e.pointerId === joy.pointerId) { updateJoy(e); e.preventDefault(); }
+  if (joy.active && e.pointerId===joy.pointerId) { updateJoy(e); e.preventDefault(); }
+  else if (mode === 'alive' && e.pointerType === 'mouse' && e.buttons) {
+    aimTarget = { x:e.clientX-canvasRect().left, y:e.clientY-canvasRect().top };
+  }
 });
 function releaseJoy(e) {
-  if (e.pointerId === joy.pointerId) {
-    joy.active = false;
-    joy.value.x = 0; joy.value.y = 0;
-    joy.pointerId = null;
+  if (e.pointerId===joy.pointerId) {
+    joy.active=false; joy.value.x=0; joy.value.y=0; joy.pointerId=null;
   }
 }
 canvas.addEventListener('pointerup', releaseJoy);
@@ -270,92 +303,88 @@ canvas.addEventListener('pointercancel', releaseJoy);
 // RENDER
 // ----------------------------------------------------------------------------
 function resize() {
-  const w = Math.min(window.innerWidth, 800);
-  const h = Math.min(Math.max(window.innerHeight - 60, 360), 600);
-  canvas.style.width = w + 'px';
-  canvas.style.height = h + 'px';
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = w * dpr;
-  canvas.height = h * dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  CFG.groundY = h - 30;
+  const w=Math.min(window.innerWidth,800);
+  const h=Math.min(Math.max(window.innerHeight-60,360),600);
+  canvas.style.width=w+'px'; canvas.style.height=h+'px';
+  const dpr=window.devicePixelRatio||1;
+  canvas.width=w*dpr; canvas.height=h*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  CFG.groundY=h-30;
 }
 function drawJoystick() {
-  const { cx, cy } = joyCenter();
-  ctx.beginPath(); ctx.arc(cx, cy, joy.r, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(40,40,50,0.18)'; ctx.fill();
-  ctx.strokeStyle = 'rgba(40,40,50,0.5)'; ctx.lineWidth = 2; ctx.stroke();
-  const kx = cx + joy.value.x * joy.r;
-  const ky = cy + joy.value.y * joy.r;
-  ctx.beginPath(); ctx.arc(kx, ky, joy.knob, 0, Math.PI * 2);
-  ctx.fillStyle = joy.active ? 'rgba(30,30,40,0.85)' : 'rgba(60,60,70,0.5)';
-  ctx.fill();
+  const {cx,cy}=joyCenter();
+  ctx.beginPath(); ctx.arc(cx,cy,joy.r,0,Math.PI*2);
+  ctx.fillStyle='rgba(40,40,50,0.18)'; ctx.fill();
+  ctx.strokeStyle='rgba(40,40,50,0.5)'; ctx.lineWidth=2; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx+joy.value.x*joy.r, cy+joy.value.y*joy.r, joy.knob,0,Math.PI*2);
+  ctx.fillStyle=joy.active?'rgba(30,30,40,0.85)':'rgba(60,60,70,0.5)'; ctx.fill();
 }
 function draw() {
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  ctx.clearRect(0, 0, w, h);
-  ctx.strokeStyle = '#333'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(0, CFG.groundY); ctx.lineTo(w, CFG.groundY); ctx.stroke();
+  const w=canvas.clientWidth;
+  ctx.clearRect(0,0,w,canvas.clientHeight);
+  ctx.strokeStyle='#333'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(0,CFG.groundY); ctx.lineTo(w,CFG.groundY); ctx.stroke();
 
-  ctx.strokeStyle = '#111'; ctx.lineWidth = CFG.lineWidth;
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  for (const chain of boneChains) {
+  // aim marker so you can see what the arms are solving toward
+  if (mode==='alive') {
+    ctx.strokeStyle='rgba(200,60,60,0.5)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.arc(aimTarget.x,aimTarget.y,6,0,Math.PI*2); ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(pts[chain[0]].x, pts[chain[0]].y);
-    for (let k = 1; k < chain.length; k++) ctx.lineTo(pts[chain[k]].x, pts[chain[k]].y);
+    ctx.moveTo(aimTarget.x-10,aimTarget.y); ctx.lineTo(aimTarget.x+10,aimTarget.y);
+    ctx.moveTo(aimTarget.x,aimTarget.y-10); ctx.lineTo(aimTarget.x,aimTarget.y+10);
     ctx.stroke();
   }
-  ctx.fillStyle = '#111';
-  ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, CFG.headRadius, 0, Math.PI * 2); ctx.fill();
 
+  ctx.strokeStyle='#111'; ctx.lineWidth=CFG.lineWidth;
+  ctx.lineCap='round'; ctx.lineJoin='round';
+  for (const chain of boneChains) {
+    ctx.beginPath(); ctx.moveTo(pts[chain[0]].x,pts[chain[0]].y);
+    for (let k=1;k<chain.length;k++) ctx.lineTo(pts[chain[k]].x,pts[chain[k]].y);
+    ctx.stroke();
+  }
+  ctx.fillStyle='#111';
+  ctx.beginPath(); ctx.arc(pts[0].x,pts[0].y,CFG.headRadius,0,Math.PI*2); ctx.fill();
   drawJoystick();
 }
 
 // ----------------------------------------------------------------------------
-// LOOP — fixed 60Hz physics, render at display rate.
+// LOOP
 // ----------------------------------------------------------------------------
-const FIXED_DT = 1 / 60;
-let last = performance.now(), acc = 0, paused = false, lastStatus = '';
+const FIXED_DT=1/60;
+let last=performance.now(), acc=0, paused=false, lastStatus='';
 function frame(now) {
-  const elapsed = Math.min((now - last) / 1000, 0.1);
-  last = now;
+  const elapsed=Math.min((now-last)/1000,0.1); last=now;
   if (!paused) {
-    acc += elapsed;
-    let n = 0;
-    while (acc >= FIXED_DT && n < 5) { step(FIXED_DT); acc -= FIXED_DT; n++; }
-  } else {
-    acc = 0;
-  }
+    acc+=elapsed; let n=0;
+    while (acc>=FIXED_DT && n<5) { step(FIXED_DT); acc-=FIXED_DT; n++; }
+  } else acc=0;
   draw();
-  const dir = joy.value.x < -0.08 ? '◀ walk' : joy.value.x > 0.08 ? 'walk ▶' : 'idle';
-  const vert = joy.value.y > 0.08 ? ' · crouch' : joy.value.y < -0.08 ? ' · stand' : '';
-  const st = mode === 'alive'
-    ? dir + vert + ' · authored pose'
-    : 'RAGDOLL · verlet · ' + CFG.iterations + ' iter';
-  if (st !== lastStatus) {
-    document.getElementById('status').textContent = st;
-    lastStatus = st;
-  }
+  const dir=joy.value.x<-0.08?'◀ walk':joy.value.x>0.08?'walk ▶':'idle';
+  const st=mode==='alive'
+    ? dir+' · '+cls+' · gait '+gait.toFixed(2)+' · stride '+Math.round(CFG.stride*gait)
+    : 'RAGDOLL · verlet';
+  if (st!==lastStatus) { document.getElementById('status').textContent=st; lastStatus=st; }
   requestAnimationFrame(frame);
 }
-
 document.getElementById('reset').onclick = () => {
-  resize();
-  makeStickman(canvas.clientWidth / 2, CFG.groundY - 60);
-  document.getElementById('ragdoll').textContent = 'Ragdoll';
+  resize(); makeStickman(canvas.clientWidth/2, CFG.groundY-60);
+  document.getElementById('ragdoll').textContent='Ragdoll';
+};
+document.getElementById('classbtn').onclick = (e) => {
+  cls = cls==='fighter' ? 'magician' : 'fighter';
+  e.target.textContent = 'Class: '+(cls==='fighter'?'Fighter':'Magician');
 };
 document.getElementById('ragdoll').onclick = (e) => {
-  if (mode === 'alive') { enterRagdoll(); e.target.textContent = 'Stand up'; }
-  else { resize(); makeStickman(canvas.clientWidth / 2, CFG.groundY - 60); e.target.textContent = 'Ragdoll'; }
+  if (mode==='alive') { enterRagdoll(); e.target.textContent='Stand up'; }
+  else { resize(); makeStickman(canvas.clientWidth/2,CFG.groundY-60); e.target.textContent='Ragdoll'; }
 };
 document.getElementById('pause').onclick = (e) => {
-  paused = !paused;
-  e.target.textContent = paused ? 'Play' : 'Pause';
+  paused=!paused; e.target.textContent=paused?'Play':'Pause';
 };
 window.addEventListener('resize', () => { resize(); });
 
 resize();
-makeStickman(canvas.clientWidth / 2, CFG.groundY - 60);
+makeStickman(canvas.clientWidth/2, CFG.groundY-60);
 requestAnimationFrame(frame);
 </script>
 </body>
