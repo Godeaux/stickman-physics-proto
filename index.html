@@ -35,7 +35,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 21</span>
+    <span id="ver">build 22</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -107,12 +107,32 @@ const MODES = {
     },
   },
   punch: {
-    label: 'punch', handRest: 6, handK: 0, projectile: null, // soft hand link so arms can swing
-    impulse(a, nx, ny, fired){
-      if(fired){
-        a.pts[5].x += nx*a.attackImpulse; a.pts[6].x += nx*a.attackImpulse;
-        a.pts[3].y += 1; a.pts[4].y += 1;
-      }
+    label: 'punch', handRest: 6, handK: 0, projectile: null,
+    // A short positional state machine, not a one-frame impulse. It starts
+    // from whatever pose the arm is in — no phase lock to the walk cycle.
+    choreoDur: 0.5,
+    impulse(a,nx,ny,fired){},
+    choreo(a,dt){
+      const t=a.atkT, nx=a.atkNX, ny=a.atkNY;
+      const side=a.atkSide, dir=side?1:-1;
+      const hand=a.pts[side?6:5], elbow=a.pts[side?4:3];
+      const neck=a.pts[1], hip=a.pts[2];
+      let reach;
+      if(t<0.12) reach=-(t/0.12);             // wind-up: draw back
+      else if(t<0.26) reach=(t-0.12)/0.14;    // extend
+      else if(t<0.34) reach=1;                // hold
+      else reach=Math.max(0,1-(t-0.34)/0.16); // recover
+      const ext=Math.max(0,reach), wind=Math.max(0,-reach);
+      const g={x:neck.x+dir*20+nx*2, y:neck.y+30+ny*2};
+      const e={x:neck.x+nx*44, y:neck.y+26+ny*18};
+      const tx=g.x+(e.x-g.x)*ext-nx*10*wind;
+      const ty=g.y+(e.y-g.y)*ext-ny*6*wind;
+      const push=(p,x,y,k)=>{p.x+=(x-p.x)*k;p.px+=(x-p.px)*k;p.y+=(y-p.y)*k;p.py+=(y-p.py)*k;};
+      push(hand,tx,ty,0.45);
+      // shoulder brace: elbow rides near the neck and follows the strike
+      push(elbow,neck.x+dir*14+nx*10*ext,neck.y+10+ny*6*ext,0.35);
+      // subtle counter-brace through the hip
+      push(hip,hip.x-nx*1.5,hip.y,0.1);
     },
   },
   aimed: {
@@ -169,6 +189,7 @@ const CFG={
   armLinkRest:42, armLinkK:0.05,
   damping:0.99, iterations:4, groundY:0, groundFriction:0.5, bounce:0.5,
   headNudge:0.02, stepInterval:0.45,
+  brainDead:16, brainRamp:40, brainSmooth:0.08, // smoothed AI steering
   stride:14, lift:10, footK:0.4, // alternating foot-target gait
   armSwing:5, armSwingSpeed:7, armFollow:0.06, // target-nudged arm sway
   aimNudge:0.3, bodyLean:0.2, contactDamage:5,
@@ -209,6 +230,7 @@ function makeActor(kind,classId,cx,cy,enemyKind){
     range:C.stats.range, attackImpulse:C.stats.attackImpulse, cooldownMax:C.stats.cooldown,
     cd:0, targetX:cx, alive:true, ragdoll:false,
     walkPhase:0, legPhase:0, swingScale:1,
+    brainX:0, atkT:-1, atkSide:0, atkNX:1, atkNY:0,
   };
 }
 
@@ -300,9 +322,10 @@ function moveActor(a,dir,dt){
     const mv=dir*a.speed*dt;
     for(const p of a.pts){p.x+=mv;p.px+=mv;}
   }
-  const lean=(a.targetX>a.pts[2].x?1:-1)*CFG.headNudge;
-  a.pts[0].x+=lean+(Math.random()-0.5)*CFG.headNudge;
-  a.pts[1].x+=lean+(Math.random()-0.5)*CFG.headNudge;
+  // Lean into actual movement, not a stale spawn point; no random impulses.
+  const lean=dir*CFG.headNudge;
+  a.pts[0].x+=lean; a.pts[0].px+=lean;
+  a.pts[1].x+=lean; a.pts[1].px+=lean;
   // Alternating foot targets: each foot swings fore/aft past the other and
   // lifts on its forward half. Targets are relative to the hip and applied
   // positionally (px/py moved with x/y), so no runaway Verlet velocity.
@@ -320,7 +343,9 @@ function moveActor(a,dir,dt){
   // Original design: arms counter-swing opposite the legs while walking.
   // Follow a bounded target pose instead of adding incremental shifts — the
   // shifts accumulated through the constraints and made the arms creep upward.
-  if(moving){
+  // A choreographed attack takes over the arms for its duration.
+  const busy=a.atkT>=0 && !!MODES[a.weaponMode].choreo;
+  if(moving && !busy){
     a.walkPhase += dt*CFG.armSwingSpeed*Math.abs(dir);
     const sw=Math.sin(a.walkPhase), amp=CFG.armSwing*a.swingScale;
     const neck=a.pts[1];
@@ -349,6 +374,7 @@ function combat(a,target,dt){
   const fired=(d<a.range&&a.cd<=0);
   if(fired){
     M.impulse(a,nx,ny,true);
+    if(M.choreo){ a.atkT=0; a.atkNX=nx; a.atkNY=ny; a.atkSide^=1; }
     if(M.projectile){
       projectiles.push({x:hand.x,y:hand.y,vx:nx*M.projectile.speed,vy:ny*M.projectile.speed,
         life:1.2,color:M.projectile.color,team:a.kind,target});
@@ -375,16 +401,29 @@ function hurt(a){
 }
 
 function brainDir(a,target){
-  if(!target) return 0;
-  const dx=target.pts[2].x-a.pts[2].x;
+  if(!target){ a.brainX*=0.9; return a.brainX; }
+  const dx=target.pts[2].x-a.pts[2].x, ad=Math.abs(dx), sgn=Math.sign(dx)||1;
   const E=ENEMIES[a.enemyKind];
+  let want=0;
   if(a.brain==='keepDistance'){
     const keep=E&&E.keepAt?E.keepAt:110;
-    if(Math.abs(dx)<keep) return dx>0?-1:1;
-    if(Math.abs(dx)>keep+40) return dx>0?1:-1;
-    return 0;
+    if(ad<keep) want=-sgn*Math.min(1,(keep-ad)/keep);
+    else if(ad>keep+40) want=sgn*Math.min(1,(ad-keep-40)/80);
+  } else {
+    // Chase: deadzone wider than physics jitter, then ramp with distance.
+    if(ad>CFG.brainDead) want=sgn*Math.min(1,(ad-CFG.brainDead)/CFG.brainRamp);
   }
-  return Math.abs(dx)>6?(dx>0?1:-1):0; // chase
+  a.brainX += (want-a.brainX)*CFG.brainSmooth; // smooth, no instant ±1 flips
+  return a.brainX;
+}
+
+function updateAttack(a,dt){
+  if(a.atkT<0) return;
+  const M=MODES[a.weaponMode];
+  if(!M.choreo){ a.atkT=-1; return; }
+  a.atkT+=dt;
+  if(a.atkT>M.choreoDur){ a.atkT=-1; return; }
+  M.choreo(a,dt);
 }
 
 function step(dt){
@@ -396,6 +435,7 @@ function step(dt){
   // actors update
   for(const a of actors){
     if(!a.alive||a.ragdoll) { integrateActor(a,true); constrainActor(a); continue; }
+    updateAttack(a,dt);
     if(a.kind==='enemy'){
       const t=nearestEnemy(a);
       moveActor(a,brainDir(a,t),dt);
@@ -553,6 +593,9 @@ window.addEventListener('resize',()=>{resize();});
       ['hipForce',-2,1,0.05],['footForce',0,2,0.05],['damping',0.8,1,0.005],
       ['iterations',1,10,1],['groundFriction',0,1,0.05],['bounce',0,1,0.05],
       ['ragdollGravity',0,2,0.05],
+    ]],
+    ['AI',[
+      ['brainDead',4,40,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
     ]],
     ['Motion',[
       ['headNudge',0,0.2,0.01],['stride',0,30,1],['lift',0,20,1],
