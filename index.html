@@ -35,7 +35,7 @@
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.12</span>
+    <span id="ver">v2.14</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -121,7 +121,7 @@ const WORLD={w:512,h:384};
 const SCALE=5;
 const CFG={
   gravity:0.05, damping:0.99, headForce:-2, hipForce:-0.65, footForce:1.5,
-  ragdollGravity:0.6, groundY:0,
+  ragdollGravity:0.05, groundY:0, // source ragdoll branch: uniform 0.05
   gaitSpeed:0.7, stepInterval:0.9, stride:25, lift:11, footK:1,
   armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.5, flailHip:1, footSmooth:0,
   swingForce:0.5, // fraction of footForce while a foot is in its swing phase
