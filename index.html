@@ -35,7 +35,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 10</span>
+    <span id="ver">build 11</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -65,6 +65,11 @@
 // modes: list of mode ids this class can use
 // ----------------------------------------------------------------------------
 const CLASSES = {
+  brawler: {
+    name: 'Brawler', color: '#111', headRadius: 11, lineWidth: 7,
+    stats: { walkSpeed: 55, range: 110, attackImpulse: 6, cooldown: 0.6 },
+    modes: ['punch'],
+  },
   fighter: {
     name: 'Fighter', color: '#111', headRadius: 10, lineWidth: 6,
     stats: { walkSpeed: 70, range: 130, attackImpulse: 4, cooldown: 0.5 },
@@ -157,6 +162,7 @@ const CFG={
   damping:0.99, iterations:1, groundY:0, groundFriction:0.5, bounce:0.5,
   headNudge:0.02, stepImpulse:2, liftImpulse:1.5, stepInterval:0.45,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5,
+  ragdollGravity:0.6, // uniform gravity when the body goes limp — no muscle lift
 };
 
 const NAMED=11;
@@ -219,15 +225,22 @@ function spawnEnemy(kind){
   applyModes(a); actors.push(a);
 }
 
-function integrateActor(a){
+function integrateActor(a, isRagdoll){
   for(let i=0;i<a.pts.length;i++){
     const p=a.pts[i];
-    let f=CFG.gravity;
-    if(i===0) f=CFG.headForce;
-    else if(i===1) f=0;
-    else if(i===2) f=CFG.hipForce;
-    else if(i===9||i===10) f=CFG.footForce;
-    else f=CFG.limbForce;
+    let f;
+    if(isRagdoll){
+      // Source ragdoll: cut the pose/muscle forces entirely. Every joint gets
+      // the same gravity, so the whole body collapses instead of hanging.
+      f = CFG.ragdollGravity;
+    } else {
+      f=CFG.gravity;
+      if(i===0) f=CFG.headForce;
+      else if(i===1) f=0;
+      else if(i===2) f=CFG.hipForce;
+      else if(i===9||i===10) f=CFG.footForce;
+      else f=CFG.limbForce;
+    }
     const vx=(p.x-p.px)*CFG.damping, vy=(p.y-p.py)*CFG.damping;
     p.px=p.x; p.py=p.y;
     p.x+=vx; p.y+=vy+f;
@@ -342,7 +355,7 @@ function step(dt){
   }
   // actors update
   for(const a of actors){
-    if(!a.alive||a.ragdoll) { integrateActor(a); constrainActor(a); continue; }
+    if(!a.alive||a.ragdoll) { integrateActor(a,true); constrainActor(a); continue; }
     if(a.kind==='enemy'){
       const t=nearestEnemy(a);
       moveActor(a,brainDir(a,t),dt);
@@ -350,7 +363,7 @@ function step(dt){
     } else if(mode==='alive'){
       combat(a,nearestEnemy(a),dt);
     }
-    integrateActor(a); constrainActor(a);
+    integrateActor(a,false); constrainActor(a);
   }
   // projectiles
   for(const p of projectiles){
@@ -471,7 +484,7 @@ document.getElementById('spawn').onclick=()=>{spawnEnemy();};
 document.getElementById('ragdoll').onclick=e=>{
   if(mode==='alive'){
     mode='ragdoll';
-    for(const a of actors){a.ragdoll=true;for(const p of a.pts){p.px=p.x-(Math.random()-0.5);p.py=p.y-(Math.random()-0.5);}}
+    for(const a of actors){a.ragdoll=true;for(const p of a.pts){p.px=p.x-(Math.random()-0.5)*3;p.py=p.y-(Math.random()-0.5)*3;}}
     e.target.textContent='Stand up';
   } else { reset(); e.target.textContent='Ragdoll'; }
 };
@@ -485,6 +498,7 @@ window.addEventListener('resize',()=>{resize();});
       ['gravity',-1,1,0.05],['limbForce',-1,1,0.05],['headForce',-2,1,0.05],
       ['hipForce',-2,1,0.05],['footForce',0,2,0.05],['damping',0.8,1,0.005],
       ['iterations',1,10,1],['groundFriction',0,1,0.05],['bounce',0,1,0.05],
+      ['ragdollGravity',0,2,0.05],
     ]],
     ['Motion',[
       ['headNudge',0,0.2,0.01],['stepImpulse',0,10,0.5],['liftImpulse',0,8,0.5],
