@@ -3,27 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — Prototype 3</title>
+<title>Stickman Physics — agnostic actor sandbox</title>
 <style>
-  html, body { margin: 0; padding: 0; background: #1b1b1f; color: #eee;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  #wrap { display: flex; flex-direction: column; align-items: center; }
-  canvas { background: #f4f1ea; touch-action: none; display: block; }
-  #bar { width: 100%; max-width: 800px; padding: 10px 14px; box-sizing: border-box;
-    display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  button { background: #333; color: #eee; border: 1px solid #555; border-radius: 8px;
-    padding: 8px 12px; font-size: 15px; }
-  button:active { background: #555; }
-  #status { font-size: 13px; color: #aaa; margin-left: auto; }
-  #ver { font-size: 11px; color: #888; border: 1px solid #444; border-radius: 4px; padding: 2px 5px; }
-  details#tune { width:100%; max-width:800px; box-sizing:border-box; padding:0 14px 8px; font-size:13px; }
-  #tune summary { cursor:pointer; color:#aaa; padding:4px 0; }
-  #tune .grp { color:#888; font-size:11px; text-transform:uppercase; letter-spacing:.08em; margin:8px 0 4px; }
-  #tune .row { display:flex; align-items:center; gap:8px; margin:3px 0; }
-  #tune .row label { width:120px; flex:none; color:#ccc; }
-  #tune .row input { flex:1; min-width:0; accent-color:#888; }
-  #tune .row output { width:46px; flex:none; text-align:right; color:#eee; font-variant-numeric:tabular-nums; }
-  #tune button { font-size:12px; padding:4px 10px; margin-top:8px; }
+  html,body{margin:0;padding:0;background:#1b1b1f;color:#eee;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+  #wrap{display:flex;flex-direction:column;align-items:center;}
+  canvas{background:#f4f1ea;touch-action:none;display:block;}
+  #bar{width:100%;max-width:800px;padding:10px 14px;box-sizing:border-box;
+    display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  button{background:#333;color:#eee;border:1px solid #555;border-radius:8px;
+    padding:8px 12px;font-size:15px;}
+  button:active{background:#555;}
+  #status{font-size:13px;color:#aaa;margin-left:auto;}
+  #ver{font-size:11px;color:#888;border:1px solid #444;border-radius:4px;padding:2px 5px;}
+  details#tune{width:100%;max-width:800px;box-sizing:border-box;padding:0 14px 8px;font-size:13px;}
+  #tune summary{cursor:pointer;color:#aaa;padding:4px 0;}
+  #tune .grp{color:#888;font-size:11px;text-transform:uppercase;letter-spacing:.08em;margin:8px 0 4px;}
+  #tune .row{display:flex;align-items:center;gap:8px;margin:3px 0;}
+  #tune .row label{width:120px;flex:none;color:#ccc;}
+  #tune .row input{flex:1;min-width:0;accent-color:#888;}
+  #tune .row output{width:46px;flex:none;text-align:right;color:#eee;font-variant-numeric:tabular-nums;}
+  #tune button{font-size:12px;padding:4px 10px;margin-top:8px;}
 </style>
 </head>
 <body>
@@ -31,10 +31,12 @@
   <div id="bar">
     <button id="reset">Reset</button>
     <button id="classbtn">Class: Fighter</button>
+    <button id="modebtn">Mode: melee</button>
+    <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 5</span>
-    <span id="status">idle · gait 0.00</span>
+    <span id="ver">build 10</span>
+    <span id="status">idle</span>
   </div>
   <details id="tune">
     <summary>Tuning — live knobs</summary>
@@ -45,428 +47,474 @@
 </div>
 
 <script>
-// ----------------------------------------------------------------------------
-// PROCEDURAL ANIMATION
-// No keyframes, no physics-driven walk. A set of never-stopping CLOCKS (phases)
-// generate the pose every frame; an AMPLITUDE value decides how much each
-// clock affects the pose. Easing that amplitude is what makes walk blend into
-// idle smoothly. Verlet physics is kept only for the ragdoll button.
-// ----------------------------------------------------------------------------
-const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d');
+// ============================================================================
+// AGNOSTIC ACTOR SANDBOX
+// The engine knows NOTHING about specific classes/enemies/modes. It only reads
+// the three registries below. Add your own content by appending entries.
+//
+// Kept from the Stick Ranger source evidence:
+//   - joints + line segments, Verlet W(), per-joint forces, Y() constraints
+//   - Zg()/Yg() locomotion, impulse-driven attacks, ragdoll on death
+// Everything else is generic engine code, not copied game content.
+// ============================================================================
 
-const CFG = {
-  gravity:       900,  // ragdoll only
-  iterations:    8,    // ragdoll only
-  groundY:       0,
-  lineWidth:     6,    // tuned on phone — lighter marker stroke
-  headRadius:    14,   // tuned on phone
-  drag:          0.88, // ragdoll only
-  walkSpeed:     160,  // px/s the figure slides
-  stride:        14,   // MAX forward/back foot swing (scaled by gait)
-  gaitSpeed:     12,   // rad/s of the walk clock
-  poseFollow:    0.1,  // 1 = snap to generated pose; lower = softer/bouncier
-  subJoints:     2,
-  // procedural knobs — phone-tuned defaults for fluid, bouncy motion
-  moveStiffness:  20,  // soft acceleration
-  moveDamping:    2,   // low damping -> springy, less stiff
-  brakeStiffness: 20,  // soft brake -> longer coast into idle
-  brakeDamping:   11,  // critically damped: coasts without reversing
-  idleSpeed:     0.5,  // slow always-on clock
-  idleAmp:       0,    // no breathing bob
-  gestureSpeed:  10    // rad/s of the class gesture clock
+// ----------------------------------------------------------------------------
+// CONTENT REGISTRY 1: CLASSES
+// To add a class: copy one entry, change its name/stats/modes. That's it.
+// stats: walkSpeed, range, attackImpulse, cooldown, headRadius, lineWidth, color
+// modes: list of mode ids this class can use
+// ----------------------------------------------------------------------------
+const CLASSES = {
+  fighter: {
+    name: 'Fighter', color: '#111', headRadius: 10, lineWidth: 6,
+    stats: { walkSpeed: 70, range: 130, attackImpulse: 4, cooldown: 0.5 },
+    modes: ['melee', 'punch'],
+  },
+  magician: {
+    name: 'Magician', color: '#111', headRadius: 10, lineWidth: 6,
+    stats: { walkSpeed: 60, range: 170, attackImpulse: 2, cooldown: 0.7 },
+    modes: ['magic', 'aimed'],
+  },
+  // EXAMPLE TEMPLATE — uncomment to add your own class:
+  // ranger: {
+  //   name: 'Ranger', color: '#111', headRadius: 10, lineWidth: 6,
+  //   stats: { walkSpeed: 90, range: 200, attackImpulse: 1.5, cooldown: 0.35 },
+  //   modes: ['aimed'],
+  // },
 };
 
-// Named joints: 0 head, 1 neck, 2 hip, 3/4 hands L/R, 5/6 feet L/R,
-// 7/8 elbows L/R, 9/10 knees L/R.
-const NAMED = 11;
-let pts = [], sticks = [], boneChains = [];
-let targetX = 0;
-let mode = 'alive';
-let cls = 'fighter'; // 'fighter' | 'magician'
+// ----------------------------------------------------------------------------
+// CONTENT REGISTRY 2: MODES
+// A mode = hand-link geometry + an impulse routine. The engine calls
+// impulse(actor, nx, ny, fired) where fired=true on the cooldown frame.
+// Add your own mode by appending an entry with your own impulse function.
+// ----------------------------------------------------------------------------
+const MODES = {
+  melee: {
+    label: 'melee', handRest: 12, handK: 0.5, projectile: null,
+    impulse(a, nx, ny, fired){
+      const hand = a.pts[6];
+      if(fired){
+        hand.x += nx*a.attackImpulse; hand.y += ny*a.attackImpulse;
+        a.pts[4].x += nx*a.attackImpulse*0.4;
+        a.pts[2].x -= nx*CFG.bodyLean;
+      }
+    },
+  },
+  punch: {
+    label: 'punch', handRest: 6, handK: 0.5, projectile: null,
+    impulse(a, nx, ny, fired){
+      if(fired){
+        a.pts[5].x += nx*a.attackImpulse; a.pts[6].x += nx*a.attackImpulse;
+        a.pts[3].y += 1; a.pts[4].y += 1;
+      }
+    },
+  },
+  aimed: {
+    label: 'aimed', handRest: 48, handK: 0.02, projectile: {speed:260,color:'#333'},
+    impulse(a, nx, ny, fired){
+      // continuous tiny nudge toward aim, like source ua()
+      a.pts[6].x += nx*0.2; a.pts[6].y += ny*0.2;
+      a.pts[5].x -= nx*0.2; a.pts[5].y -= ny*0.2;
+    },
+  },
+  magic: {
+    label: 'magic', handRest: 30, handK: 0.05, shoulderK: 0.01,
+    projectile: {speed:180,color:'#555'},
+    impulse(a, nx, ny, fired){
+      const w = Math.sin(performance.now()/120)*CFG.aimNudge;
+      a.pts[5].x += nx*CFG.aimNudge - ny*w;
+      a.pts[5].y += ny*CFG.aimNudge + nx*w;
+      a.pts[6].x += nx*CFG.aimNudge + ny*w;
+      a.pts[6].y += ny*CFG.aimNudge - nx*w;
+    },
+  },
+  // EXAMPLE TEMPLATE:
+  // whip: {
+  //   label:'whip', handRest:40, handK:0.03, projectile:null,
+  //   impulse(a,nx,ny,fired){ if(fired){ a.pts[5].x-=nx*6; a.pts[6].x+=nx*6; } },
+  // },
+};
 
-// THE CLOCKS. These never stop; they just get scaled up or down.
-let walkPhase = 0;     // advances with movement
-let idlePhase = 0;     // always advances — breathing
-let gesturePhase = 0;  // always advances — class gesture
-// MOVEMENT has momentum now. A spring chases the joystick speed, so letting
-// go makes the figure drift to a stop instead of halting on the spot.
-// GAIT is derived from actual speed, so the status number matches the legs.
-let moveVel = 0, velAccel = 0, gait = 0;
+// ----------------------------------------------------------------------------
+// CONTENT REGISTRY 3: ENEMIES
+// An enemy is just: which class skeleton to use, hp, a brain name, and stats.
+// Brains: 'chase', 'keepDistance'. Add your own by extending the switch below.
+// ----------------------------------------------------------------------------
+const ENEMIES = {
+  grunt: { name:'Grunt', classId:'fighter', hp:20, brain:'chase', speed:45 },
+  mage:  { name:'Mage',  classId:'magician', hp:12, brain:'keepDistance', speed:35, keepAt:110 },
+  // EXAMPLE TEMPLATE:
+  // runner: { name:'Runner', classId:'fighter', hp:8, brain:'chase', speed:90 },
+};
 
-// Aim point for the arms. Tap/click anywhere on the canvas to move it.
-let aimTarget = { x: 0, y: 0 };
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
 
-function makeStickman(cx, cy) {
-  const p = (x, y) => ({ x, y, px: x, py: y, pinned: false });
-  const P = [
-    [0,-50],[0,-36],[0,0],[-15,12],[15,12],[-11,50],[11,50],
-    [-13,-14],[13,-14],[-9,25],[9,25],
-  ];
-  pts = P.map(([dx,dy]) => p(cx+dx, cy+dy));
-  const bones = [
-    [0,1],[1,2],[1,7],[7,3],[1,8],[8,4],[2,9],[9,5],[2,10],[10,6],
-  ];
-  sticks = []; boneChains = [];
-  for (const [a,b] of bones) {
-    const A=pts[a], B=pts[b];
-    const len = Math.hypot(B.x-A.x, B.y-A.y)/(CFG.subJoints+1);
-    let prev=a; const chain=[a];
-    for (let s=1;s<=CFG.subJoints;s++) {
-      const t=s/(CFG.subJoints+1), idx=pts.length;
-      pts.push(p(A.x+(B.x-A.x)*t, A.y+(B.y-A.y)*t));
-      sticks.push([prev,idx,len]); chain.push(idx); prev=idx;
-    }
-    sticks.push([prev,b,len]); chain.push(b); boneChains.push(chain);
+// Physics constants (scaled from source ~4.8px bone scale).
+const CFG={
+  gravity:0, limbForce:0.35, headForce:-1.0, hipForce:-0.5, footForce:1.5,
+  damping:0.99, iterations:1, groundY:0, groundFriction:0.5, bounce:0.5,
+  headNudge:0.02, stepImpulse:2, liftImpulse:1.5, stepInterval:0.45,
+  aimNudge:0.3, bodyLean:0.2, contactDamage:5,
+};
+
+const NAMED=11;
+let actors=[], projectiles=[], player=null;
+let joy={cx:70,cy:0,r:46,knob:18,active:false,pointerId:null,value:{x:0,y:0}};
+let mode='alive', paused=false;
+
+function makeSkeleton(cx,cy){
+  const p=(x,y)=>({x,y,px:x,py:y});
+  const P=[[0,-36],[0,-18],[0,0],[-20,-6],[20,-6],[-20,18],[20,18],
+           [-10,22],[10,22],[-10,46],[10,46]];
+  const pts=P.map(([dx,dy])=>p(cx+dx,cy+dy));
+  const lines=[[0,1],[1,2],[1,3],[3,5],[1,4],[4,6],[2,7],[7,9],[2,8],[8,10]];
+  const bones=[];
+  for(const [a,b] of lines){
+    const len=Math.hypot(pts[b].x-pts[a].x,pts[b].y-pts[a].y);
+    bones.push([a,b,len,0.5,0.5]);
   }
-  targetX = cx;
-  walkPhase = idlePhase = gesturePhase = 0;
-  moveVel = 0; velAccel = 0; gait = 0;
-  aimTarget = { x: cx + 150, y: cy - 20 };
-  mode = 'alive';
+  bones.push([7,8,20,0.1,0.1]);
+  return {pts,lines,bones,extra:[]};
 }
 
-// ----------------------------------------------------------------------------
-// TWO-BONE IK — aim a limb at a point by solving where the elbow goes.
-// Given shoulder S, target T, upper arm U and forearm F:
-//   d = distance to target (clamped to reach)
-//   a = how far along S->T the elbow sits (law of cosines)
-//   h = perpendicular offset  -> the elbow "bend"
-// ----------------------------------------------------------------------------
-function aimArm(sx, sy, tx, ty, upper, fore, bend) {
-  let dx = tx-sx, dy = ty-sy;
-  let d = Math.hypot(dx,dy) || 0.001;
-  const reach = (upper+fore)*0.98;
-  if (d > reach) { dx = dx/d*reach; dy = dy/d*reach; d = reach; }
-  const a = (upper*upper - fore*fore + d*d)/(2*d);
-  const h = Math.sqrt(Math.max(0, upper*upper - a*a));
-  const nx = dx/d, ny = dy/d;          // unit vector toward target
-  const px = -ny, py = nx;             // perpendicular
+function makeActor(kind,classId,cx,cy,enemyKind){
+  const s=makeSkeleton(cx,cy);
+  const C=CLASSES[classId];
+  const modes=C.modes.slice();
   return {
-    ex: sx + nx*a + px*h*bend,          // elbow
-    ey: sy + ny*a + py*h*bend,
-    hx: sx + dx, hy: sy + dy,          // hand
+    kind, classId, enemyKind, skeleton:s,
+    pts:s.pts, lines:s.lines, bones:s.bones, extra:s.extra,
+    modes, weaponMode:modes[0],
+    hp:kind==='player'?999:(ENEMIES[enemyKind]?ENEMIES[enemyKind].hp:10),
+    brain:enemyKind?ENEMIES[enemyKind].brain:null,
+    speed:kind==='player'?C.stats.walkSpeed:(ENEMIES[enemyKind]?ENEMIES[enemyKind].speed:40),
+    range:C.stats.range, attackImpulse:C.stats.attackImpulse, cooldownMax:C.stats.cooldown,
+    cd:0, targetX:cx, stepTimer:0, stepToggle:false, alive:true, ragdoll:false,
   };
 }
 
-// ----------------------------------------------------------------------------
-// THE PROCEDURAL POSE GENERATOR
-// ----------------------------------------------------------------------------
-function applyProceduralPose(dt) {
-  const ix = joy.value.x;
-  const moving = Math.abs(ix) >= 0.08;
-
-  // 1. The stick sets a target SPEED, not a position. A spring gives it
-  //    momentum: release and moveVel decays, so the body drifts to a stop.
-  const goalVel = moving ? ix * CFG.walkSpeed : 0;
-  // Accelerate firmly, but brake softly — that's what produces the coast.
-  const stiff = moving ? CFG.moveStiffness : CFG.brakeStiffness;
-  const damp = moving ? CFG.moveDamping : CFG.brakeDamping;
-  velAccel += (goalVel - moveVel) * stiff * dt;
-  velAccel -= velAccel * damp * dt;
-  moveVel  += velAccel * dt;
-
-  let nextX = targetX + moveVel * dt;
-  const clampedX = Math.max(40, Math.min(canvas.clientWidth-40, nextX));
-  if (clampedX !== nextX) { moveVel *= 0.3; velAccel = 0; nextX = clampedX; }
-  targetX = nextX;
-
-  // 2. GAIT is now a readout of actual speed, not its own spring. That's why
-  //    the status number and the leg amplitude always agree with the body.
-  gait = Math.min(1, Math.abs(moveVel) / CFG.walkSpeed);
-
-  // 3. Clocks. Idle and gesture always run. Walk phase advances by real speed,
-  //    so the legs finish their step while the body coasts to rest.
-  idlePhase    += dt * CFG.idleSpeed;
-  gesturePhase += dt * CFG.gestureSpeed;
-  walkPhase    += dt * CFG.gaitSpeed * gait;
-
-  const s = Math.sin(walkPhase), c = Math.cos(walkPhase);
-  const idle = Math.sin(idlePhase);
-  const crouch  = Math.max(0,  joy.value.y);
-  const stretch = Math.max(0, -joy.value.y);
-  const hipX = targetX;
-  // idle breathing is always there; walk bob fades in with gait
-  const hipY = CFG.groundY - 50 + idle*CFG.idleAmp
-             + Math.abs(c)*2*gait + crouch*18 - stretch*8;
-
-  // 4. Feet: amplitude is scaled by gait, so stride eases in and out.
-  const stride = CFG.stride * gait;
-  const footLX = hipX - 11 + s*stride;
-  const footRX = hipX + 11 - s*stride;
-  const footLY = CFG.groundY - Math.max(0, c)*5*Math.abs(gait);
-  const footRY = CFG.groundY - Math.max(0,-c)*5*Math.abs(gait);
-
-  // 5. Arms: two different generators, chosen by class.
-  const sx = hipX, sy = hipY - 36; // shoulder = neck
-  let handL, handR, elbowL, elbowR;
-  if (cls === 'fighter') {
-    // Left arm: plain counter-swing with the walk.
-    handL  = [hipX - 15 - s*5*gait, hipY + 12];
-    elbowL = [hipX - 13 - s*2*gait, hipY - 14];
-    // Right arm: IK aim at the target, plus a swing arc from the gesture clock.
-    const ang = Math.sin(gesturePhase) * 0.35;
-    const rx = aimTarget.x-sx, ry = aimTarget.y-sy;
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-    const tx = sx + rx*ca - ry*sa;
-    const ty = sy + rx*sa + ry*ca;
-    const arm = aimArm(sx, sy, tx, ty, 23, 26, -1);
-    elbowR = [arm.ex, arm.ey]; handR = [arm.hx, arm.hy];
-  } else {
-    // Magician: both hands wave in a small circle facing the target.
-    let dx = aimTarget.x-sx, dy = aimTarget.y-sy;
-    const d = Math.hypot(dx,dy) || 1;
-    const nx = dx/d, ny = dy/d, px = -ny, py = nx;
-    const wave = Math.sin(gesturePhase) * 9;
-    const bx = sx + nx*22, by = sy + ny*22;
-    handL  = [bx + px*wave, by + py*wave];
-    handR  = [bx - px*wave, by - py*wave];
-    elbowL = [sx + nx*11 + px*wave*0.5, sy + ny*11 + py*wave*0.5];
-    elbowR = [sx + nx*11 - px*wave*0.5, sy + ny*11 - py*wave*0.5];
-  }
-
-  const pose = [
-    [hipX, hipY-50], [hipX, hipY-36], [hipX, hipY],
-    handL, handR, [footLX,footLY], [footRX,footRY],
-    elbowL, elbowR,
-    [(hipX+footLX)/2 - 3 - crouch*6, (hipY+footLY)/2],
-    [(hipX+footRX)/2 - 3 + crouch*6, (hipY+footRY)/2],
-  ];
-
-  const k = CFG.poseFollow;
-  for (let i=0;i<NAMED;i++) {
-    const p = pts[i];
-    p.x += (pose[i][0]-p.x)*k;
-    p.y += (pose[i][1]-p.y)*k;
-    p.px = p.x; p.py = p.y;
-  }
-  for (const chain of boneChains) {
-    const A=pts[chain[0]], B=pts[chain[chain.length-1]];
-    for (let j=1;j<chain.length-1;j++) {
-      const t=j/(chain.length-1), p=pts[chain[j]];
-      p.x = A.x+(B.x-A.x)*t; p.y = A.y+(B.y-A.y)*t;
-      p.px = p.x; p.py = p.y;
-    }
-  }
+function applyModes(a){
+  const M=MODES[a.weaponMode]; a.extra=[];
+  a.extra.push([5,6,M.handRest,M.handK,M.handK]);
+  if(M.shoulderK) a.extra.push([3,4,20,M.shoulderK,M.shoulderK]);
 }
 
-// ----------------------------------------------------------------------------
-// RAGDOLL — cut the pose clocks, hand the body to Verlet.
-// ----------------------------------------------------------------------------
-function enterRagdoll() {
-  mode = 'ragdoll';
-  for (const p of pts) {
-    p.px = p.x - (Math.random()-0.5)*2;
-    p.py = p.y - (Math.random()-0.5)*2;
-  }
+function reset(){
+  resize();
+  const cx=canvas.clientWidth/2, gy=CFG.groundY;
+  player=makeActor('player', Object.keys(CLASSES)[0], cx, gy-60);
+  applyModes(player);
+  actors=[player];
+  projectiles=[]; mode='alive';
+  document.getElementById('ragdoll').textContent='Ragdoll';
 }
-function integrate(dt) {
-  for (const p of pts) {
-    if (p.pinned) continue;
-    const vx=(p.x-p.px)*CFG.drag, vy=(p.y-p.py)*CFG.drag;
+
+function spawnEnemy(kind){
+  const ek=kind||Object.keys(ENEMIES)[0];
+  const E=ENEMIES[ek]; if(!E) return;
+  const x=canvas.clientWidth-60-Math.random()*80;
+  const a=makeActor('enemy',E.classId,x,CFG.groundY-60,ek);
+  applyModes(a); actors.push(a);
+}
+
+function integrateActor(a){
+  for(let i=0;i<a.pts.length;i++){
+    const p=a.pts[i];
+    let f=CFG.gravity;
+    if(i===0) f=CFG.headForce;
+    else if(i===1) f=0;
+    else if(i===2) f=CFG.hipForce;
+    else if(i===9||i===10) f=CFG.footForce;
+    else f=CFG.limbForce;
+    const vx=(p.x-p.px)*CFG.damping, vy=(p.y-p.py)*CFG.damping;
     p.px=p.x; p.py=p.y;
-    p.x += vx; p.y += vy + CFG.gravity*dt*dt;
+    p.x+=vx; p.y+=vy+f;
   }
-}
-function satisfyConstraints() {
-  for (let n=0;n<CFG.iterations;n++) {
-    for (const [a,b,len] of sticks) {
-      const A=pts[a], B=pts[b];
-      const dx=B.x-A.x, dy=B.y-A.y, dist=Math.hypot(dx,dy)||0.001;
-      const diff=(dist-len)/dist, ox=dx*0.5*diff, oy=dy*0.5*diff;
-      if (!A.pinned) { A.x+=ox; A.y+=oy; }
-      if (!B.pinned) { B.x-=ox; B.y-=oy; }
-    }
-    for (const p of pts) if (p.y > CFG.groundY) p.y = CFG.groundY;
-  }
-  for (const p of pts) if (p.y >= CFG.groundY) p.px += (p.x-p.px)*0.4;
-}
-function step(dt) {
-  if (mode === 'alive') applyProceduralPose(dt);
-  else { integrate(dt); satisfyConstraints(); }
 }
 
-// ----------------------------------------------------------------------------
-// INPUT — joystick bottom-left; tap/drag elsewhere moves the aim point.
-// ----------------------------------------------------------------------------
-const joy = { cx:70, cy:0, r:46, knob:18, active:false, pointerId:null, value:{x:0,y:0} };
-function joyCenter() { return { cx:70, cy:canvas.clientHeight-75 }; }
-function canvasRect() { return canvas.getBoundingClientRect(); }
-function updateJoy(e) {
-  const {cx,cy}=joyCenter();
-  let dx=e.clientX-canvasRect().left-cx, dy=e.clientY-canvasRect().top-cy;
-  const dist=Math.hypot(dx,dy)||0.001;
-  if (dist>joy.r) { dx=dx/dist*joy.r; dy=dy/dist*joy.r; }
+function constrainActor(a){
+  const all=a.bones.concat(a.extra);
+  for(let n=0;n<CFG.iterations;n++){
+    for(const [i,j,len,kA,kB] of all){
+      const A=a.pts[i],B=a.pts[j];
+      const dx=B.x-A.x,dy=B.y-A.y,d=Math.hypot(dx,dy)||0.0001;
+      const err=len-d,ux=dx/d,uy=dy/d;
+      A.x-=ux*err*kA; A.y-=uy*err*kA;
+      B.x+=ux*err*kB; B.y+=uy*err*kB;
+    }
+    for(const p of a.pts){
+      if(p.y>CFG.groundY){
+        const vy=p.y-p.py; p.y=CFG.groundY;
+        p.px+=(p.x-p.px)*CFG.groundFriction;
+        p.py=p.y+vy*CFG.bounce;
+      }
+    }
+  }
+}
+
+function nearestEnemy(a){
+  let best=null,bd=1e9;
+  for(const o of actors){
+    if(o===a||!o.alive) continue;
+    if(o.kind===a.kind) continue;
+    const d=Math.hypot(o.pts[2].x-a.pts[2].x,o.pts[2].y-a.pts[2].y);
+    if(d<bd){bd=d;best=o;}
+  }
+  return best;
+}
+
+function moveActor(a,dir,dt){
+  const moving=Math.abs(dir)>=0.08;
+  if(moving){
+    const mv=dir*a.speed*dt;
+    for(const p of a.pts){p.x+=mv;p.px+=mv;}
+  }
+  const lean=(a.targetX>a.pts[2].x?1:-1)*CFG.headNudge;
+  a.pts[0].x+=lean+(Math.random()-0.5)*CFG.headNudge;
+  a.pts[1].x+=lean+(Math.random()-0.5)*CFG.headNudge;
+  if(moving){
+    a.stepTimer-=dt*Math.abs(dir);
+    if(a.stepTimer<=0){
+      a.stepTimer=CFG.stepInterval;
+      const knee=a.stepToggle?7:8;
+      a.pts[knee].x+=dir*CFG.stepImpulse;
+      a.pts[knee].y-=CFG.liftImpulse;
+      a.stepToggle=!a.stepToggle;
+    }
+  }
+}
+
+function combat(a,target,dt){
+  if(!target||!target.alive||!a.alive) return;
+  if(a.cd>0) a.cd-=dt;
+  const hand=a.pts[6];
+  const dx=target.pts[2].x-hand.x, dy=target.pts[2].y-hand.y;
+  const d=Math.hypot(dx,dy)||1, nx=dx/d, ny=dy/d;
+  const M=MODES[a.weaponMode];
+  const fired=(d<a.range&&a.cd<=0);
+  if(fired){
+    M.impulse(a,nx,ny,true);
+    if(M.projectile){
+      projectiles.push({x:hand.x,y:hand.y,vx:nx*M.projectile.speed,vy:ny*M.projectile.speed,
+        life:1.2,color:M.projectile.color,team:a.kind,target});
+    } else {
+      // Melee/contact modes: damage on hit if the weapon hand is close enough.
+      const reach=CLASSES[a.classId].headRadius*4;
+      if(d<reach){ target.hp-=CFG.contactDamage; hurt(target); }
+    }
+    a.cd=a.cooldownMax;
+  } else if(d<a.range){
+    M.impulse(a,nx,ny,false);
+  } else {
+    M.impulse(a,0,0,false);
+  }
+}
+
+// Hit reaction: a small random impulse to every joint. The body then resolves
+// it through the same Verlet + constraints, so knockback stays physics-driven.
+function hurt(a){
+  for(const p of a.pts){
+    p.px = p.x - (Math.random()-0.5)*3;
+    p.py = p.y - (Math.random()-0.5)*3;
+  }
+}
+
+function brainDir(a,target){
+  if(!target) return 0;
+  const dx=target.pts[2].x-a.pts[2].x;
+  const E=ENEMIES[a.enemyKind];
+  if(a.brain==='keepDistance'){
+    const keep=E&&E.keepAt?E.keepAt:110;
+    if(Math.abs(dx)<keep) return dx>0?-1:1;
+    if(Math.abs(dx)>keep+40) return dx>0?1:-1;
+    return 0;
+  }
+  return Math.abs(dx)>6?(dx>0?1:-1):0; // chase
+}
+
+function step(dt){
+  // player input
+  if(player&&player.alive&&mode==='alive'){
+    const ix=joy.value.x;
+    moveActor(player,ix,dt);
+  }
+  // actors update
+  for(const a of actors){
+    if(!a.alive||a.ragdoll) { integrateActor(a); constrainActor(a); continue; }
+    if(a.kind==='enemy'){
+      const t=nearestEnemy(a);
+      moveActor(a,brainDir(a,t),dt);
+      combat(a,t,dt);
+    } else if(mode==='alive'){
+      combat(a,nearestEnemy(a),dt);
+    }
+    integrateActor(a); constrainActor(a);
+  }
+  // projectiles
+  for(const p of projectiles){
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.life-=dt;
+    if(p.target&&p.target.alive){
+      const d=Math.hypot(p.target.pts[2].x-p.x,p.target.pts[2].y-p.y);
+      if(d<14){
+        p.target.hp-=5; p.life=0;
+        if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}
+      }
+    }
+  }
+  projectiles=projectiles.filter(p=>p.life>0);
+  // cleanup long-dead enemies
+  actors=actors.filter(a=>a.kind==='player'||a.alive||a.pts[0].y<CFG.groundY+50);
+}
+
+function joyCenter(){return{cx:70,cy:canvas.clientHeight-75};}
+function rect(){return canvas.getBoundingClientRect();}
+function updateJoy(e){
+  const{cx,cy}=joyCenter();
+  let dx=e.clientX-rect().left-cx, dy=e.clientY-rect().top-cy;
+  const d=Math.hypot(dx,dy)||0.001;
+  if(d>joy.r){dx=dx/d*joy.r;dy=dy/d*joy.r;}
   joy.value.x=dx/joy.r; joy.value.y=dy/joy.r;
 }
-canvas.addEventListener('pointerdown', (e) => {
-  const {cx,cy}=joyCenter();
-  const px=e.clientX-canvasRect().left, py=e.clientY-canvasRect().top;
-  if (Math.hypot(px-cx,py-cy) < joy.r+20) {
-    joy.active=true; joy.pointerId=e.pointerId;
-    canvas.setPointerCapture(e.pointerId); updateJoy(e); e.preventDefault();
-  } else if (mode === 'alive') {
-    aimTarget = { x:px, y:py };
+canvas.addEventListener('pointerdown',e=>{
+  const{cx,cy}=joyCenter();
+  const px=e.clientX-rect().left, py=e.clientY-rect().top;
+  if(Math.hypot(px-cx,py-cy)<joy.r+20){
+    joy.active=true;joy.pointerId=e.pointerId;
+    canvas.setPointerCapture(e.pointerId);updateJoy(e);e.preventDefault();
   }
 });
-canvas.addEventListener('pointermove', (e) => {
-  if (joy.active && e.pointerId===joy.pointerId) { updateJoy(e); e.preventDefault(); }
-  else if (mode === 'alive' && e.pointerType === 'mouse' && e.buttons) {
-    aimTarget = { x:e.clientX-canvasRect().left, y:e.clientY-canvasRect().top };
-  }
+canvas.addEventListener('pointermove',e=>{
+  if(joy.active&&e.pointerId===joy.pointerId){updateJoy(e);e.preventDefault();}
 });
-function releaseJoy(e) {
-  if (e.pointerId===joy.pointerId) {
-    joy.active=false; joy.value.x=0; joy.value.y=0; joy.pointerId=null;
-  }
+function release(e){
+  if(e.pointerId===joy.pointerId){joy.active=false;joy.value.x=0;joy.value.y=0;joy.pointerId=null;}
 }
-canvas.addEventListener('pointerup', releaseJoy);
-canvas.addEventListener('pointercancel', releaseJoy);
+canvas.addEventListener('pointerup',release);
+canvas.addEventListener('pointercancel',release);
 
-// ----------------------------------------------------------------------------
-// RENDER
-// ----------------------------------------------------------------------------
-function resize() {
+function resize(){
   const w=Math.min(window.innerWidth,800);
   const h=Math.min(Math.max(window.innerHeight-60,360),600);
-  canvas.style.width=w+'px'; canvas.style.height=h+'px';
+  canvas.style.width=w+'px';canvas.style.height=h+'px';
   const dpr=window.devicePixelRatio||1;
-  canvas.width=w*dpr; canvas.height=h*dpr;
+  canvas.width=w*dpr;canvas.height=h*dpr;
   ctx.setTransform(dpr,0,0,dpr,0,0);
   CFG.groundY=h-30;
 }
-function drawJoystick() {
-  const {cx,cy}=joyCenter();
-  ctx.beginPath(); ctx.arc(cx,cy,joy.r,0,Math.PI*2);
-  ctx.fillStyle='rgba(40,40,50,0.18)'; ctx.fill();
-  ctx.strokeStyle='rgba(40,40,50,0.5)'; ctx.lineWidth=2; ctx.stroke();
-  ctx.beginPath(); ctx.arc(cx+joy.value.x*joy.r, cy+joy.value.y*joy.r, joy.knob,0,Math.PI*2);
-  ctx.fillStyle=joy.active?'rgba(30,30,40,0.85)':'rgba(60,60,70,0.5)'; ctx.fill();
+function drawJoystick(){
+  const{cx,cy}=joyCenter();
+  ctx.beginPath();ctx.arc(cx,cy,joy.r,0,Math.PI*2);
+  ctx.fillStyle='rgba(40,40,50,0.18)';ctx.fill();
+  ctx.strokeStyle='rgba(40,40,50,0.5)';ctx.lineWidth=2;ctx.stroke();
+  ctx.beginPath();ctx.arc(cx+joy.value.x*joy.r,cy+joy.value.y*joy.r,joy.knob,0,Math.PI*2);
+  ctx.fillStyle=joy.active?'rgba(30,30,40,0.85)':'rgba(60,60,70,0.5)';ctx.fill();
 }
-function draw() {
+function drawActor(a){
+  const C=CLASSES[a.classId];
+  ctx.strokeStyle=C.color;ctx.lineWidth=C.lineWidth;
+  ctx.lineCap='round';ctx.lineJoin='round';
+  for(const [i,j] of a.lines){
+    ctx.beginPath();ctx.moveTo(a.pts[i].x,a.pts[i].y);ctx.lineTo(a.pts[j].x,a.pts[j].y);ctx.stroke();
+  }
+  ctx.fillStyle=C.color;
+  ctx.beginPath();ctx.arc(a.pts[0].x,a.pts[0].y,C.headRadius,0,Math.PI*2);ctx.fill();
+}
+function draw(){
   const w=canvas.clientWidth;
   ctx.clearRect(0,0,w,canvas.clientHeight);
-  ctx.strokeStyle='#333'; ctx.lineWidth=2;
-  ctx.beginPath(); ctx.moveTo(0,CFG.groundY); ctx.lineTo(w,CFG.groundY); ctx.stroke();
-
-  // aim marker so you can see what the arms are solving toward
-  if (mode==='alive') {
-    ctx.strokeStyle='rgba(200,60,60,0.5)'; ctx.lineWidth=1.5;
-    ctx.beginPath(); ctx.arc(aimTarget.x,aimTarget.y,6,0,Math.PI*2); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(aimTarget.x-10,aimTarget.y); ctx.lineTo(aimTarget.x+10,aimTarget.y);
-    ctx.moveTo(aimTarget.x,aimTarget.y-10); ctx.lineTo(aimTarget.x,aimTarget.y+10);
-    ctx.stroke();
+  ctx.strokeStyle='#333';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(0,CFG.groundY);ctx.lineTo(w,CFG.groundY);ctx.stroke();
+  for(const a of actors) if(a.alive) drawActor(a);
+  for(const p of projectiles){
+    ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();
   }
-
-  ctx.strokeStyle='#111'; ctx.lineWidth=CFG.lineWidth;
-  ctx.lineCap='round'; ctx.lineJoin='round';
-  for (const chain of boneChains) {
-    ctx.beginPath(); ctx.moveTo(pts[chain[0]].x,pts[chain[0]].y);
-    for (let k=1;k<chain.length;k++) ctx.lineTo(pts[chain[k]].x,pts[chain[k]].y);
-    ctx.stroke();
-  }
-  ctx.fillStyle='#111';
-  ctx.beginPath(); ctx.arc(pts[0].x,pts[0].y,CFG.headRadius,0,Math.PI*2); ctx.fill();
   drawJoystick();
 }
 
-// ----------------------------------------------------------------------------
-// LOOP
-// ----------------------------------------------------------------------------
 const FIXED_DT=1/60;
-let last=performance.now(), acc=0, paused=false, lastStatus='';
-function frame(now) {
-  const elapsed=Math.min((now-last)/1000,0.1); last=now;
-  if (!paused) {
-    acc+=elapsed; let n=0;
-    while (acc>=FIXED_DT && n<5) { step(FIXED_DT); acc-=FIXED_DT; n++; }
-  } else acc=0;
+let last=performance.now(),acc=0,lastStatus='';
+function frame(now){
+  const elapsed=Math.min((now-last)/1000,0.1);last=now;
+  if(!paused){acc+=elapsed;let n=0;while(acc>=FIXED_DT&&n<5){step(FIXED_DT);acc-=FIXED_DT;n++;}}
+  else acc=0;
   draw();
-  const dir = moveVel < -1 ? '◀ walk' : moveVel > 1 ? 'walk ▶' : gait > 0.02 ? 'drifting' : 'idle';
   const st=mode==='alive'
-    ? dir+' · '+cls+' · gait '+gait.toFixed(2)+' · stride '+Math.round(CFG.stride*gait)
-    : 'RAGDOLL · verlet';
-  if (st!==lastStatus) { document.getElementById('status').textContent=st; lastStatus=st; }
+    ? (joy.value.x>0.08?'walk ▶':joy.value.x<-0.08?'◀ walk':'idle')+
+      ' · '+CLASSES[player.classId].name+' · '+actors.filter(a=>a.kind==='enemy'&&a.alive).length+' enemies'
+    : 'RAGDOLL';
+  if(st!==lastStatus){document.getElementById('status').textContent=st;lastStatus=st;}
   requestAnimationFrame(frame);
 }
-document.getElementById('reset').onclick = () => {
-  resize(); makeStickman(canvas.clientWidth/2, CFG.groundY-60);
-  document.getElementById('ragdoll').textContent='Ragdoll';
+function setClass(id){
+  if(!CLASSES[id]) return;
+  const cx=player.pts[2].x, gy=player.pts[2].y;
+  const np=makeActor('player',id,cx,gy);
+  applyModes(np);
+  np.targetX=cx; actors[actors.indexOf(player)]=np; player=np;
+  document.getElementById('classbtn').textContent='Class: '+CLASSES[id].name;
+  document.getElementById('modebtn').textContent='Mode: '+player.weaponMode;
+}
+document.getElementById('reset').onclick=()=>{reset();document.getElementById('classbtn').textContent='Class: '+CLASSES[player.classId].name;};
+document.getElementById('classbtn').onclick=()=>{
+  const ids=Object.keys(CLASSES), i=ids.indexOf(player.classId);
+  setClass(ids[(i+1)%ids.length]);
 };
-document.getElementById('classbtn').onclick = (e) => {
-  cls = cls==='fighter' ? 'magician' : 'fighter';
-  e.target.textContent = 'Class: '+(cls==='fighter'?'Fighter':'Magician');
+document.getElementById('modebtn').onclick=()=>{
+  const i=player.modes.indexOf(player.weaponMode);
+  player.weaponMode=player.modes[(i+1)%player.modes.length];
+  applyModes(player);
+  document.getElementById('modebtn').textContent='Mode: '+player.weaponMode;
 };
-document.getElementById('ragdoll').onclick = (e) => {
-  if (mode==='alive') { enterRagdoll(); e.target.textContent='Stand up'; }
-  else { resize(); makeStickman(canvas.clientWidth/2,CFG.groundY-60); e.target.textContent='Ragdoll'; }
+document.getElementById('spawn').onclick=()=>{spawnEnemy();};
+document.getElementById('ragdoll').onclick=e=>{
+  if(mode==='alive'){
+    mode='ragdoll';
+    for(const a of actors){a.ragdoll=true;for(const p of a.pts){p.px=p.x-(Math.random()-0.5);p.py=p.y-(Math.random()-0.5);}}
+    e.target.textContent='Stand up';
+  } else { reset(); e.target.textContent='Ragdoll'; }
 };
-document.getElementById('pause').onclick = (e) => {
-  paused=!paused; e.target.textContent=paused?'Play':'Pause';
-};
-window.addEventListener('resize', () => { resize(); });
+document.getElementById('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Play':'Pause';};
+window.addEventListener('resize',()=>{resize();});
 
-// ---- tuning panel (scoped so it can't collide with the animation vars) ----
-(function () {
-  const GROUPS = [
-    ['Movement / coast', [
-      ['walkSpeed',20,160,1],
-      ['moveStiffness',20,200,1],
-      ['moveDamping',2,25,0.5],
-      ['brakeStiffness',10,120,1],
-      ['brakeDamping',2,25,0.5],
+// ---- tuning panel (IIFE-scoped) ----
+(function(){
+  const GROUPS=[
+    ['Physics',[
+      ['gravity',-1,1,0.05],['limbForce',-1,1,0.05],['headForce',-2,1,0.05],
+      ['hipForce',-2,1,0.05],['footForce',0,2,0.05],['damping',0.8,1,0.005],
+      ['iterations',1,10,1],['groundFriction',0,1,0.05],['bounce',0,1,0.05],
     ]],
-    ['Walk cycle', [
-      ['gaitSpeed',2,16,0.5],
-      ['stride',0,30,1],
-    ]],
-    ['Body / gesture', [
-      ['poseFollow',0.1,1,0.05],
-      ['idleSpeed',0.5,6,0.1],
-      ['idleAmp',0,5,0.1],
-      ['gestureSpeed',2,20,0.5],
-    ]],
-    ['Look', [
-      ['lineWidth',4,20,1],
-      ['headRadius',8,28,1],
+    ['Motion',[
+      ['headNudge',0,0.2,0.01],['stepImpulse',0,10,0.5],['liftImpulse',0,8,0.5],
+      ['stepInterval',0.1,1,0.05],['aimNudge',0,2,0.05],['bodyLean',0,2,0.05],
+      ['contactDamage',0,20,1],
     ]],
   ];
-  const host = document.getElementById('knobs');
-  const initial = {};
-  const fmt = v => Math.round(v * 100) / 100;
-  const rows = [];
-  for (const [group, items] of GROUPS) {
-    const h = document.createElement('div');
-    h.className = 'grp'; h.textContent = group; host.appendChild(h);
-    for (const [key, min, max, step] of items) {
-      initial[key] = CFG[key];
-      const row = document.createElement('div'); row.className = 'row';
-      const label = document.createElement('label'); label.textContent = key;
-      const input = document.createElement('input');
-      input.type = 'range'; input.min = min; input.max = max; input.step = step;
-      input.value = CFG[key];
-      const out = document.createElement('output'); out.textContent = fmt(CFG[key]);
-      input.addEventListener('input', () => {
-        CFG[key] = parseFloat(input.value);
-        out.textContent = fmt(CFG[key]);
-      });
-      row.append(label, input, out);
-      host.appendChild(row);
-      rows.push([key, input, out]);
+  const host=document.getElementById('knobs'),initial={},rows=[];
+  const fmt=v=>Math.round(v*1000)/1000;
+  for(const [group,items] of GROUPS){
+    const h=document.createElement('div');h.className='grp';h.textContent=group;host.appendChild(h);
+    for(const [key,min,max,step] of items){
+      initial[key]=CFG[key];
+      const row=document.createElement('div');row.className='row';
+      const label=document.createElement('label');label.textContent=key;
+      const input=document.createElement('input');
+      input.type='range';input.min=min;input.max=max;input.step=step;input.value=CFG[key];
+      const out=document.createElement('output');out.textContent=fmt(CFG[key]);
+      input.addEventListener('input',()=>{CFG[key]=parseFloat(input.value);out.textContent=fmt(CFG[key]);});
+      row.append(label,input,out);host.appendChild(row);rows.push([key,input,out]);
     }
   }
-  document.getElementById('defaults').onclick = () => {
-    for (const [key, input, out] of rows) {
-      CFG[key] = initial[key];
-      input.value = initial[key];
-      out.textContent = fmt(initial[key]);
-    }
+  document.getElementById('defaults').onclick=()=>{
+    for(const [key,input,out] of rows){CFG[key]=initial[key];input.value=initial[key];out.textContent=fmt(initial[key]);}
   };
 })();
 
 resize();
-makeStickman(canvas.clientWidth/2, CFG.groundY-60);
+reset();
+spawnEnemy('grunt');
 requestAnimationFrame(frame);
 </script>
 </body>
