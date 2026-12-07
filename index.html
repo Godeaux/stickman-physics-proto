@@ -44,6 +44,8 @@ const CFG = {
   walkSpeed:     70,    // how fast the target pose slides when you push the stick
   stride:        14,    // how far feet swing forward/back in the walk cycle
   gaitSpeed:     7,     // how fast the legs cycle (radians per second)
+  subJoints:     2,     // extra points inserted along each bone (the "granularity")
+  slack:         1.12,  // sub-segment length multiplier; >1 gives the limb room to bow
 };
 
 // ----------------------------------------------------------------------------
@@ -52,6 +54,10 @@ const CFG = {
 // The difference (x - px) IS the velocity — that's Verlet integration.
 // A stick = [pointIndexA, pointIndexB, restLength].
 // ----------------------------------------------------------------------------
+// The first 11 points are named joints the intent layer controls. Everything
+// after that is an intermediate point inserted along a bone — pure physics,
+// no muscle, so the limb can bow instead of staying a rigid straight stick.
+const NAMED = 11;
 let pts = [], sticks = [], BASE = [];
 let targetX = 0, gaitPhase = 0;
 
@@ -70,16 +76,35 @@ function makeStickman(cx, cy) {
     p(cx - 8,  cy + 23), // 9 knee L
     p(cx + 8,  cy + 23), // 10 knee R
   ];
-  const d = (a, b) => Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y);
-  sticks = [
-    [0,1,d(0,1)], [1,2,d(1,2)],           // spine
-    [1,7,d(1,7)], [7,3,d(7,3)],           // left arm
-    [1,8,d(1,8)], [8,4,d(8,4)],           // right arm
-    [2,9,d(2,9)], [9,5,d(9,5)],           // left leg
-    [2,10,d(2,10)], [10,6,d(10,6)],       // right leg
+
+  // Bones connect named joints. Each bone becomes a chain of sub-segments.
+  const bones = [
+    [0,1], [1,2],           // spine
+    [1,7], [7,3],           // left arm
+    [1,8], [8,4],           // right arm
+    [2,9], [9,5],           // left leg
+    [2,10], [10,6],         // right leg
   ];
-  // Store the standing pose as offsets from the hip, so we can slide the
-  // whole target around and still know where every joint should go.
+  sticks = [];
+  for (const [a, b] of bones) {
+    const A = pts[a], B = pts[b];
+    const len = Math.hypot(B.x - A.x, B.y - A.y);
+    // Each sub-segment is slightly LONGER than straight. With slack the chain
+    // can bow; without it, three points are forced into a perfectly straight line.
+    const segLen = (len / (CFG.subJoints + 1)) * CFG.slack;
+    let prev = a;
+    for (let s = 1; s <= CFG.subJoints; s++) {
+      const t = s / (CFG.subJoints + 1);
+      const np = p(A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t);
+      const idx = pts.length;
+      pts.push(np);
+      sticks.push([prev, idx, segLen]);
+      prev = idx;
+    }
+    sticks.push([prev, b, segLen]);
+  }
+
+  // Store every point's offset from the hip so the target pose can slide around.
   BASE = pts.map(p => ({ dx: p.x - cx, dy: p.y - cy }));
   targetX = cx;
   gaitPhase = 0;
@@ -113,7 +138,9 @@ function applyMuscle() {
   const stretch = Math.max(0, -joy.value.y); // 0..1
   const hipY = CFG.groundY - 46 + crouch * 22 - stretch * 10;
 
-  for (let i = 0; i < pts.length; i++) {
+  // Only the named joints get a target. Intermediate points get NO muscle —
+  // they're held by their neighbours and sag under gravity, which is the curve.
+  for (let i = 0; i < NAMED; i++) {
     let tx = targetX + BASE[i].dx;
     let ty = hipY + BASE[i].dy;
 
