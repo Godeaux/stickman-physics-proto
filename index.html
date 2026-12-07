@@ -61,12 +61,12 @@ function makeStickman(cx, cy) {
     p(cx,      cy - 46), // 0 head
     p(cx,      cy - 32), // 1 neck
     p(cx,      cy),      // 2 hip
-    p(cx - 20, cy - 20), // 3 hand L
-    p(cx + 20, cy - 20), // 4 hand R
+    p(cx - 18, cy + 4),  // 3 hand L — hangs down at hip level, not up by the head
+    p(cx + 18, cy + 4),  // 4 hand R
     p(cx - 10, cy + 46), // 5 foot L
     p(cx + 10, cy + 46), // 6 foot R
-    p(cx - 14, cy - 8),  // 7 elbow L
-    p(cx + 14, cy - 8),  // 8 elbow R
+    p(cx - 15, cy - 14), // 7 elbow L — below the shoulder so the arm angles down
+    p(cx + 15, cy - 14), // 8 elbow R
     p(cx - 8,  cy + 23), // 9 knee L
     p(cx + 8,  cy + 23), // 10 knee R
   ];
@@ -107,11 +107,23 @@ function applyMuscle() {
   const s = Math.sin(gaitPhase);
   const c = Math.cos(gaitPhase);
   const moving = Math.abs(joy.value.x) >= 0.08;
-  const hipY = CFG.groundY - 46;
+  // Vertical stick input. Screen Y grows downward, so down = crouch, up = stand taller.
+  // This is my chosen mapping — easy to change if you meant something else.
+  const crouch  = Math.max(0,  joy.value.y); // 0..1
+  const stretch = Math.max(0, -joy.value.y); // 0..1
+  const hipY = CFG.groundY - 46 + crouch * 22 - stretch * 10;
 
   for (let i = 0; i < pts.length; i++) {
     let tx = targetX + BASE[i].dx;
     let ty = hipY + BASE[i].dy;
+
+    // Feet stay planted on the ground regardless of how high the hip target goes.
+    if (i === 5 || i === 6) ty = CFG.groundY - 2;
+
+    // Crouching: knees push outward while feet stay put, so it squats instead of squashing.
+    if (crouch > 0 && (i === 9 || i === 10)) {
+      tx += (i === 9 ? -1 : 1) * crouch * 12;
+    }
 
     if (moving) {
       // Alternating leg swing: left foot forward when right foot back.
@@ -281,12 +293,19 @@ function draw() {
 // ----------------------------------------------------------------------------
 // LOOP
 // ----------------------------------------------------------------------------
-let last = performance.now(), paused = false;
+let last = performance.now(), paused = false, lastStatus = '';
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 1/30);
   last = now;
   if (!paused) step(dt);
   draw();
+  const dir = joy.value.x < -0.08 ? '◀ walk' : joy.value.x > 0.08 ? 'walk ▶' : 'idle';
+  const vert = joy.value.y > 0.08 ? ' · crouch' : joy.value.y < -0.08 ? ' · stand' : '';
+  const st = dir + vert + ' · verlet · ' + CFG.iterations + ' iter';
+  if (st !== lastStatus) {
+    document.getElementById('status').textContent = st;
+    lastStatus = st;
+  }
   requestAnimationFrame(frame);
 }
 
