@@ -35,7 +35,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 22</span>
+    <span id="ver">build 23</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -123,14 +123,17 @@ const MODES = {
       else if(t<0.34) reach=1;                // hold
       else reach=Math.max(0,1-(t-0.34)/0.16); // recover
       const ext=Math.max(0,reach), wind=Math.max(0,-reach);
-      const g={x:neck.x+dir*20+nx*2, y:neck.y+30+ny*2};
-      const e={x:neck.x+nx*44, y:neck.y+26+ny*18};
+      // Targets sit at REST height. Placing them above the resting pose used
+      // to drag the arms upward every frame; constraints carried that into the
+      // hip and lifted the whole body off the ground.
+      const g={x:neck.x+dir*20+nx*2, y:neck.y+36+ny*2};
+      const e={x:neck.x+nx*44, y:neck.y+36+ny*10};
       const tx=g.x+(e.x-g.x)*ext-nx*10*wind;
-      const ty=g.y+(e.y-g.y)*ext-ny*6*wind;
+      const ty=g.y+(e.y-g.y)*ext-ny*4*wind;
       const push=(p,x,y,k)=>{p.x+=(x-p.x)*k;p.px+=(x-p.px)*k;p.y+=(y-p.y)*k;p.py+=(y-p.py)*k;};
       push(hand,tx,ty,0.45);
       // shoulder brace: elbow rides near the neck and follows the strike
-      push(elbow,neck.x+dir*14+nx*10*ext,neck.y+10+ny*6*ext,0.35);
+      push(elbow,neck.x+dir*14+nx*10*ext,neck.y+12+ny*4*ext,0.35);
       // subtle counter-brace through the hip
       push(hip,hip.x-nx*1.5,hip.y,0.1);
     },
@@ -301,6 +304,21 @@ function constrainActor(a){
         p.px+=(p.x-p.px)*CFG.groundFriction;
         p.py=p.y+vy*CFG.bounce;
       }
+    }
+  }
+  // Two-sided ground for living actors: the clamp above only stops points
+  // going BELOW the floor. Nothing pulled them back down, so any upward
+  // impulse (a punch drag, a hit reaction) left the body hovering forever.
+  // Only intervene past the normal step lift, so walking is untouched, and
+  // kill the upward velocity as well — moving the foot alone just lets it fly
+  // back up next frame.
+  if(!a.alive||a.ragdoll) return;
+  const tol=CFG.lift+3;
+  for(const idx of [9,10]){
+    const p=a.pts[idx];
+    if(p.y<CFG.groundY-tol){
+      p.y+=(CFG.groundY-p.y)*0.6;
+      p.py=p.y;
     }
   }
 }
