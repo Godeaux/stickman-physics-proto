@@ -35,7 +35,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 15</span>
+    <span id="ver">build 20</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -107,7 +107,7 @@ const MODES = {
     },
   },
   punch: {
-    label: 'punch', handRest: 6, handK: 0.5, projectile: null,
+    label: 'punch', handRest: 6, handK: 0, projectile: null, // soft hand link so arms can swing
     impulse(a, nx, ny, fired){
       if(fired){
         a.pts[5].x += nx*a.attackImpulse; a.pts[6].x += nx*a.attackImpulse;
@@ -166,9 +166,10 @@ const CFG={
   gravity:0, elbowForce:0, handForce:0, kneeForce:0.05,
   headForce:-2, hipForce:-0.65, footForce:1.5, // your tuned posture values
   // Natural idle arms come from weak neck->hand constraints, not arm forces.
-  armLinkRest:38, armLinkK:0.05,
+  armLinkRest:42, armLinkK:0.05,
   damping:0.99, iterations:1, groundY:0, groundFriction:0.5, bounce:0.5,
   headNudge:0.02, stepImpulse:2, liftImpulse:1.5, stepInterval:0.45,
+  armSwing:5, armSwingSpeed:7, armFollow:0.06, // target-nudged arm sway
   aimNudge:0.3, bodyLean:0.2, contactDamage:5,
   ragdollGravity:0.6, // uniform gravity when the body goes limp — no muscle lift
 };
@@ -206,6 +207,7 @@ function makeActor(kind,classId,cx,cy,enemyKind){
     speed:kind==='player'?C.stats.walkSpeed:(ENEMIES[enemyKind]?ENEMIES[enemyKind].speed:40),
     range:C.stats.range, attackImpulse:C.stats.attackImpulse, cooldownMax:C.stats.cooldown,
     cd:0, targetX:cx, stepTimer:0, stepToggle:false, alive:true, ragdoll:false,
+    walkPhase:0, swingScale:1,
   };
 }
 
@@ -310,6 +312,25 @@ function moveActor(a,dir,dt){
       a.stepToggle=!a.stepToggle;
     }
   }
+  // Original design: arms counter-swing opposite the legs while walking.
+  // Follow a bounded target pose instead of adding incremental shifts — the
+  // shifts accumulated through the constraints and made the arms creep upward.
+  if(moving){
+    a.walkPhase += dt*CFG.armSwingSpeed*Math.abs(dir);
+    const sw=Math.sin(a.walkPhase), amp=CFG.armSwing*a.swingScale;
+    const neck=a.pts[1];
+    const targets=[
+      [3, neck.x-20+sw*amp,      neck.y+12],
+      [4, neck.x+20-sw*amp,      neck.y+12],
+      [5, neck.x-20+sw*amp*1.2,  neck.y+36-Math.max(0,sw)*amp*0.2],
+      [6, neck.x+20-sw*amp*1.2,  neck.y+36-Math.max(0,-sw)*amp*0.2],
+    ];
+    for(const [i,tx,ty] of targets){
+      const p=a.pts[i];
+      const dx=(tx-p.x)*CFG.armFollow, dy=(ty-p.y)*CFG.armFollow;
+      p.x+=dx; p.y+=dy; // nudge only; px/py stay, so Verlet gets real velocity
+    }
+  }
 }
 
 function combat(a,target,dt){
@@ -318,6 +339,7 @@ function combat(a,target,dt){
   const hand=a.pts[6];
   const dx=target.pts[2].x-hand.x, dy=target.pts[2].y-hand.y;
   const d=Math.hypot(dx,dy)||1, nx=dx/d, ny=dy/d;
+  a.swingScale = d<a.range ? 0.25 : 1; // settle arms when aiming at a target
   const M=MODES[a.weaponMode];
   const fired=(d<a.range&&a.cd<=0);
   if(fired){
@@ -529,7 +551,9 @@ window.addEventListener('resize',()=>{resize();});
     ]],
     ['Motion',[
       ['headNudge',0,0.2,0.01],['stepImpulse',0,10,0.5],['liftImpulse',0,8,0.5],
-      ['stepInterval',0.1,1,0.05],['aimNudge',0,2,0.05],['bodyLean',0,2,0.05],
+      ['stepInterval',0.1,1,0.05],['armSwing',0,10,0.5],['armSwingSpeed',1,16,0.5],
+      ['armFollow',0.02,0.5,0.01],
+      ['aimNudge',0,2,0.05],['bodyLean',0,2,0.05],
       ['contactDamage',0,20,1],['armLinkRest',20,60,1],['armLinkK',0,0.2,0.01],
     ]],
   ];
