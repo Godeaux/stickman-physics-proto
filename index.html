@@ -39,7 +39,7 @@
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.16</span>
+    <span id="ver">v2.17</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -79,11 +79,12 @@ const MODES = {
   punch: {label:'punch', handRest:6, handK:0, flail:true, projectile:null,
     impulse(a,nx,ny,fired){
       if(!fired) return;
-      // Follow the aim vector (head by default for humanoids). No pose target
-      // or force change — just the impulse direction, so nothing lifts the body.
-      const p=a.attackImpulse*CFG.impulseScale;
-      a.pts[5].x += nx*p; a.pts[5].y += ny*p;
-      a.pts[6].x += nx*p; a.pts[6].y += ny*p;
+      // Source sa(): jab the hand already nearer the target, horizontally,
+      // with an equal opposite-elbow counter and a small hip recoil. Aiming
+      // both hands up at the head is what made punches flap/flop.
+      const P=a.pts,p=a.attackImpulse*CFG.impulseScale,s=nx>=0?1:-1;
+      const active=s>0?(P[5].x>P[6].x?5:6):(P[5].x<P[6].x?5:6);
+      P[active].x+=s*p;P[active===5?4:3].x-=s*p;P[2].y+=CFG.flailHip;
     }},
   melee: {label:'melee', handRest:12, handK:0.5, projectile:null,
     impulse(a,nx,ny,fired){
