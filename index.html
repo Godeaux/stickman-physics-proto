@@ -35,7 +35,7 @@
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.14</span>
+    <span id="ver">v2.15</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -142,7 +142,10 @@ const START=[[0,-36],[0,-18],[0,0],[-20,-6],[20,-6],[-20,18],[20,18],
 
 let actors=[],projectiles=[],player=null;
 let mode='alive',paused=false,debugOn=true;
-let joy={cx:70,cy:0,r:46,knob:18,active:false,pointerId:null,value:{x:0,y:0}};
+// Pure left/right input. value.x is only ever -1, 0, or +1 — no analog values.
+const held={left:new Set(),right:new Set()};let keyLeft=false,keyRight=false;
+const joy={value:{x:0}};
+function inputDir(){return (keyRight||held.right.size?1:0)-(keyLeft||held.left.size?1:0);}
 
 function makeSkeleton(cx,cy){
   const pts=START.map(([x,y])=>({x:cx+x,y:cy+y,px:cx+x,py:cy+y}));
@@ -348,6 +351,7 @@ function separateActors(){
 }
 
 function step(dt){
+  joy.value.x=inputDir();
   if(player&&player.alive&&mode==='alive')moveActor(player,joy.value.x,dt);
   for(const a of actors){
     if(!a.alive||a.ragdoll){integrate(a,true);constrainActor(a);continue;}
@@ -371,19 +375,23 @@ function step(dt){
   if(debugOn&&player)trackDebug();
 }
 
-function joyCenter(){return{cx:70,cy:WORLD.h-75};}
+function arrowRects(){const cy=WORLD.h-60,s=64,g=14;return{
+  left:{x:70-g-s/2,y:cy-s/2,w:s,h:s},
+  right:{x:70+g+s/2,y:cy-s/2,w:s,h:s},
+};}
 function rect(){return canvas.getBoundingClientRect();}
 function toWorld(e){const r=rect();return{x:(e.clientX-r.left)*(WORLD.w/r.width),y:(e.clientY-r.top)*(WORLD.h/r.height)};}
-function updateJoy(e){
-  const{cx,cy}=joyCenter(),m=toWorld(e);let dx=m.x-cx,dy=m.y-cy;
-  const d=Math.hypot(dx,dy)||0.001;if(d>joy.r){dx=dx/d*joy.r;dy=dy/d*joy.r;}
-  joy.value.x=dx/joy.r;joy.value.y=dy/joy.r;
-}
-canvas.addEventListener('pointerdown',e=>{const{cx,cy}=joyCenter(),m=toWorld(e);
-  if(Math.hypot(m.x-cx,m.y-cy)<joy.r+20){joy.active=true;joy.pointerId=e.pointerId;canvas.setPointerCapture(e.pointerId);updateJoy(e);e.preventDefault();}});
-canvas.addEventListener('pointermove',e=>{if(joy.active&&e.pointerId===joy.pointerId){updateJoy(e);e.preventDefault();}});
-function release(e){if(e.pointerId===joy.pointerId){joy.active=false;joy.value.x=0;joy.value.y=0;joy.pointerId=null;}}
+function arrowAt(m){const R=arrowRects();
+  for(const k of ['left','right']){const b=R[k];if(m.x>=b.x&&m.x<=b.x+b.w&&m.y>=b.y&&m.y<=b.y+b.h)return k;}
+  return null;}
+canvas.addEventListener('pointerdown',e=>{const k=arrowAt(toWorld(e));if(!k)return;
+  held[k].add(e.pointerId);canvas.setPointerCapture(e.pointerId);e.preventDefault();});
+function release(e){held.left.delete(e.pointerId);held.right.delete(e.pointerId);}
 canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);
+window.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a'){keyLeft=true;e.preventDefault();}
+  if(e.key==='ArrowRight'||e.key==='d'){keyRight=true;e.preventDefault();}});
+window.addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='a')keyLeft=false;
+  if(e.key==='ArrowRight'||e.key==='d')keyRight=false;});
 
 function resize(){
   const cssW=Math.min(window.innerWidth-20,800),cssH=cssW*(WORLD.h/WORLD.w);
@@ -394,11 +402,15 @@ function resize(){
   CFG.groundY=WORLD.h-30;
 }
 function drawJoystick(){
-  const{cx,cy}=joyCenter();
-  ctx.beginPath();ctx.arc(cx,cy,joy.r,0,Math.PI*2);
-  ctx.fillStyle='rgba(40,40,50,0.18)';ctx.fill();ctx.strokeStyle='rgba(40,40,50,0.5)';ctx.lineWidth=2;ctx.stroke();
-  ctx.beginPath();ctx.arc(cx+joy.value.x*joy.r,cy+joy.value.y*joy.r,joy.knob,0,Math.PI*2);
-  ctx.fillStyle=joy.active?'rgba(30,30,40,0.85)':'rgba(60,60,70,0.5)';ctx.fill();
+  const R=arrowRects();
+  for(const k of ['left','right']){const b=R[k],on=joy.value.x===(k==='left'?-1:1);
+    ctx.beginPath();ctx.roundRect(b.x,b.y,b.w,b.h,10);
+    ctx.fillStyle=on?'rgba(30,30,40,0.85)':'rgba(60,60,70,0.5)';ctx.fill();
+    ctx.strokeStyle='rgba(40,40,50,0.5)';ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle=on?'#fff':'rgba(30,30,40,0.85)';
+    ctx.font='bold 30px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(k==='left'?'◀':'▶',b.x+b.w/2,b.y+b.h/2);
+  }
 }
 function drawActor(a){
   const C=CLASSES[a.classId];ctx.strokeStyle=C.color;ctx.lineWidth=C.lineWidth;
@@ -464,7 +476,7 @@ function frame(now){
   else acc=0;
   draw();
   const st=mode==='alive'
-    ?(joy.value.x>0.08?'walk ▶':joy.value.x<-0.08?'◀ walk':'idle')+' · '+CLASSES[player.classId].name+' · '+actors.filter(a=>a.kind==='enemy'&&a.alive).length+' enemies'
+    ?(joy.value.x===1?'walk ▶':joy.value.x===-1?'◀ walk':'idle')+' · '+CLASSES[player.classId].name+' · '+actors.filter(a=>a.kind==='enemy'&&a.alive).length+' enemies'
     :'RAGDOLL';
   if(st!==lastStatus){document.getElementById('status').textContent=st;lastStatus=st;}
   requestAnimationFrame(frame);
