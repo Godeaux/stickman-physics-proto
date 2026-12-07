@@ -39,7 +39,7 @@
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.17</span>
+    <span id="ver">v2.18</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -82,8 +82,13 @@ const MODES = {
       // Source sa(): jab the hand already nearer the target, horizontally,
       // with an equal opposite-elbow counter and a small hip recoil. Aiming
       // both hands up at the head is what made punches flap/flop.
+      // punchAlternate forces strict left/right alternation; off uses the
+      // source's forward-hand choice (which already alternates naturally).
       const P=a.pts,p=a.attackImpulse*CFG.impulseScale,s=nx>=0?1:-1;
-      const active=s>0?(P[5].x>P[6].x?5:6):(P[5].x<P[6].x?5:6);
+      const active=CFG.punchAlternate
+        ? (a.punchHand===6?6:5)
+        : (s>0?(P[5].x>P[6].x?5:6):(P[5].x<P[6].x?5:6));
+      if(CFG.punchAlternate)a.punchHand=active===5?6:5;
       P[active].x+=s*p;P[active===5?4:3].x-=s*p;P[2].y+=CFG.flailHip;
     }},
   melee: {label:'melee', handRest:12, handK:0.5, projectile:null,
@@ -131,7 +136,7 @@ const CFG={
   armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.5, flailHip:1, footSmooth:0,
   swingForce:0.5, // fraction of footForce while a foot is in its swing phase
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
-  aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6,
+  aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
 };
 
 const LINKS = [
@@ -519,6 +524,7 @@ window.addEventListener('resize',()=>{resize();});
       ['gaitSpeed',0.3,1.2,0.05],['stepInterval',0.1,1,0.05],['stride',0,30,1],['lift',0,20,1],
       ['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armFollow',0.02,0.3,0.01],
       ['flailForce',0,20,1],['flailInterval',0.1,1,0.05],['flailHip',0,3,0.5],
+      ['punchAlternate',0,1,1],
       ['footSmooth',0,0.95,0.05],['swingForce',0,1,0.05],
       ['standoff',20,80,1],['actorSep',10,60,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
       ['contactDamage',0,20,1],['impulseScale',1,8,0.5],['jerkThreshold',2,10,0.5],
