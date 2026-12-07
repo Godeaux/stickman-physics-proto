@@ -35,7 +35,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 20</span>
+    <span id="ver">build 21</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -163,12 +163,13 @@ const WORLD={w:512,h:384};
 
 // Physics constants (scaled from source ~4.8px bone scale).
 const CFG={
-  gravity:0, elbowForce:0, handForce:0, kneeForce:0.05,
+  gravity:0.05, elbowForce:0, handForce:0, kneeForce:0.05,
   headForce:-2, hipForce:-0.65, footForce:1.5, // your tuned posture values
   // Natural idle arms come from weak neck->hand constraints, not arm forces.
   armLinkRest:42, armLinkK:0.05,
-  damping:0.99, iterations:1, groundY:0, groundFriction:0.5, bounce:0.5,
-  headNudge:0.02, stepImpulse:2, liftImpulse:1.5, stepInterval:0.45,
+  damping:0.99, iterations:4, groundY:0, groundFriction:0.5, bounce:0.5,
+  headNudge:0.02, stepInterval:0.45,
+  stride:14, lift:10, footK:0.4, // alternating foot-target gait
   armSwing:5, armSwingSpeed:7, armFollow:0.06, // target-nudged arm sway
   aimNudge:0.3, bodyLean:0.2, contactDamage:5,
   ragdollGravity:0.6, // uniform gravity when the body goes limp — no muscle lift
@@ -206,8 +207,8 @@ function makeActor(kind,classId,cx,cy,enemyKind){
     brain:enemyKind?ENEMIES[enemyKind].brain:null,
     speed:kind==='player'?C.stats.walkSpeed:(ENEMIES[enemyKind]?ENEMIES[enemyKind].speed:40),
     range:C.stats.range, attackImpulse:C.stats.attackImpulse, cooldownMax:C.stats.cooldown,
-    cd:0, targetX:cx, stepTimer:0, stepToggle:false, alive:true, ragdoll:false,
-    walkPhase:0, swingScale:1,
+    cd:0, targetX:cx, alive:true, ragdoll:false,
+    walkPhase:0, legPhase:0, swingScale:1,
   };
 }
 
@@ -302,14 +303,18 @@ function moveActor(a,dir,dt){
   const lean=(a.targetX>a.pts[2].x?1:-1)*CFG.headNudge;
   a.pts[0].x+=lean+(Math.random()-0.5)*CFG.headNudge;
   a.pts[1].x+=lean+(Math.random()-0.5)*CFG.headNudge;
+  // Alternating foot targets: each foot swings fore/aft past the other and
+  // lifts on its forward half. Targets are relative to the hip and applied
+  // positionally (px/py moved with x/y), so no runaway Verlet velocity.
   if(moving){
-    a.stepTimer-=dt*Math.abs(dir);
-    if(a.stepTimer<=0){
-      a.stepTimer=CFG.stepInterval;
-      const knee=a.stepToggle?7:8;
-      a.pts[knee].x+=dir*CFG.stepImpulse;
-      a.pts[knee].y-=CFG.liftImpulse;
-      a.stepToggle=!a.stepToggle;
+    a.legPhase+=dt*Math.abs(dir)*(Math.PI*2/CFG.stepInterval);
+    const s=Math.sin(a.legPhase), c=Math.cos(a.legPhase), hip=a.pts[2].x;
+    for(const [idx,off,fwd] of [[9,s,c],[10,-s,-c]]){
+      const tx=hip+dir*CFG.stride*off;
+      const ty=CFG.groundY-Math.max(0,fwd)*CFG.lift;
+      const p=a.pts[idx];
+      const dx=(tx-p.x)*CFG.footK, dy=(ty-p.y)*CFG.footK;
+      p.x+=dx; p.px+=dx; p.y+=dy; p.py+=dy;
     }
   }
   // Original design: arms counter-swing opposite the legs while walking.
@@ -550,8 +555,8 @@ window.addEventListener('resize',()=>{resize();});
       ['ragdollGravity',0,2,0.05],
     ]],
     ['Motion',[
-      ['headNudge',0,0.2,0.01],['stepImpulse',0,10,0.5],['liftImpulse',0,8,0.5],
-      ['stepInterval',0.1,1,0.05],['armSwing',0,10,0.5],['armSwingSpeed',1,16,0.5],
+      ['headNudge',0,0.2,0.01],['stride',0,30,1],['lift',0,20,1],
+      ['stepInterval',0.1,1,0.05],['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armSwingSpeed',1,16,0.5],
       ['armFollow',0.02,0.5,0.01],
       ['aimNudge',0,2,0.05],['bodyLean',0,2,0.05],
       ['contactDamage',0,20,1],['armLinkRest',20,60,1],['armLinkK',0,0.2,0.01],
