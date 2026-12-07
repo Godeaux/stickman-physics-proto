@@ -34,7 +34,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">v2</span>
+    <span id="ver">v2.1</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -73,10 +73,10 @@ const MODES = {
   punch: {label:'punch', handRest:6, handK:0, projectile:null,
     impulse(a,nx,ny,fired){
       if(!fired) return;
-      // A punch is a horizontal jab; vertical aim is for weapons/projectiles.
-      const dir=Math.sign(nx)||1;
-      a.pts[5].x += dir*a.attackImpulse;
-      a.pts[6].x += dir*a.attackImpulse;
+      // Follow the aim vector (head by default for humanoids). No pose target
+      // or force change — just the impulse direction, so nothing lifts the body.
+      a.pts[5].x += nx*a.attackImpulse; a.pts[5].y += ny*a.attackImpulse;
+      a.pts[6].x += nx*a.attackImpulse; a.pts[6].y += ny*a.attackImpulse;
     }},
   melee: {label:'melee', handRest:12, handK:0.5, projectile:null,
     impulse(a,nx,ny,fired){
