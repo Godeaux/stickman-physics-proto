@@ -38,14 +38,15 @@ const CFG = {
   gravity:       900,   // pixels per second squared, pulling everything down
   iterations:    3,     // constraint relaxation passes per frame
   groundY:       0,     // set on resize (bottom-ish of canvas)
-  lineWidth:     4,
+  lineWidth:     11,    // thick marker-style strokes, like the source video
+  headRadius:    16,    // big solid circle head, like the source
   drag:          0.995, // slight damping so it settles instead of jittering
   muscle:        0.08,  // how hard the "intent" pulls joints toward the target pose
   walkSpeed:     70,    // how fast the target pose slides when you push the stick
   stride:        14,    // how far feet swing forward/back in the walk cycle
   gaitSpeed:     7,     // how fast the legs cycle (radians per second)
   subJoints:     2,     // extra points inserted along each bone (the "granularity")
-  slack:         1.12,  // sub-segment length multiplier; >1 gives the limb room to bow
+  slack:         1.05,  // tiny extra length so limbs bow slightly, NOT jagged zigzags
 };
 
 // ----------------------------------------------------------------------------
@@ -58,7 +59,7 @@ const CFG = {
 // after that is an intermediate point inserted along a bone — pure physics,
 // no muscle, so the limb can bow instead of staying a rigid straight stick.
 const NAMED = 11;
-let pts = [], sticks = [], BASE = [];
+let pts = [], sticks = [], BASE = [], boneChains = [];
 let targetX = 0, gaitPhase = 0;
 
 function makeStickman(cx, cy) {
@@ -85,23 +86,25 @@ function makeStickman(cx, cy) {
     [2,9], [9,5],           // left leg
     [2,10], [10,6],         // right leg
   ];
-  sticks = [];
+  sticks = []; boneChains = [];
   for (const [a, b] of bones) {
     const A = pts[a], B = pts[b];
     const len = Math.hypot(B.x - A.x, B.y - A.y);
-    // Each sub-segment is slightly LONGER than straight. With slack the chain
-    // can bow; without it, three points are forced into a perfectly straight line.
     const segLen = (len / (CFG.subJoints + 1)) * CFG.slack;
     let prev = a;
+    const chain = [a];
     for (let s = 1; s <= CFG.subJoints; s++) {
       const t = s / (CFG.subJoints + 1);
       const np = p(A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t);
       const idx = pts.length;
       pts.push(np);
       sticks.push([prev, idx, segLen]);
+      chain.push(idx);
       prev = idx;
     }
     sticks.push([prev, b, segLen]);
+    chain.push(b);
+    boneChains.push(chain); // ordered points for smooth polyline rendering
   }
 
   // Store every point's offset from the hip so the target pose can slide around.
@@ -205,11 +208,27 @@ function satisfyConstraints() {
   }
 }
 
+// Intermediate points get a gentle pull toward the straight line between
+// their bone's endpoints. Stops them sagging into jagged zigzags while the
+// tiny slack still allows a soft, smooth bow.
+function settleIntermediate() {
+  for (const chain of boneChains) {
+    const A = pts[chain[0]], B = pts[chain[chain.length - 1]];
+    for (let k = 1; k < chain.length - 1; k++) {
+      const p = pts[chain[k]];
+      const t = k / (chain.length - 1);
+      p.x += (A.x + (B.x - A.x) * t - p.x) * 0.08;
+      p.y += (A.y + (B.y - A.y) * t - p.y) * 0.08;
+    }
+  }
+}
+
 function step(dt) {
-  applyIntent(dt);   // 1. decide where we want to go
-  integrate(dt);     // 2. physics: velocity + gravity
-  applyMuscle();     // 3. nudge toward the target pose (the "muscles")
-  satisfyConstraints(); // 4. bones + ground keep it honest
+  applyIntent(dt);        // 1. decide where we want to go
+  integrate(dt);          // 2. physics: velocity + gravity
+  applyMuscle();          // 3. nudge joints toward the target pose
+  settleIntermediate();   // 4. keep intermediate points smooth, not jagged
+  satisfyConstraints();   // 5. bones + ground keep it honest
 }
 
 // ----------------------------------------------------------------------------
@@ -303,16 +322,18 @@ function draw() {
   ctx.beginPath(); ctx.moveTo(0, CFG.groundY); ctx.lineTo(w, CFG.groundY); ctx.stroke();
 
   // bones
-  ctx.strokeStyle = '#111'; ctx.lineWidth = CFG.lineWidth; ctx.lineCap = 'round';
-  for (const [a, b] of sticks) {
+  // limbs as smooth thick polylines, like the source's clean marker strokes
+  ctx.strokeStyle = '#111'; ctx.lineWidth = CFG.lineWidth;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const chain of boneChains) {
     ctx.beginPath();
-    ctx.moveTo(pts[a].x, pts[a].y);
-    ctx.lineTo(pts[b].x, pts[b].y);
+    ctx.moveTo(pts[chain[0]].x, pts[chain[0]].y);
+    for (let k = 1; k < chain.length; k++) ctx.lineTo(pts[chain[k]].x, pts[chain[k]].y);
     ctx.stroke();
   }
-  // head
+  // big solid circle head
   ctx.fillStyle = '#111';
-  ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, CFG.headRadius, 0, Math.PI * 2); ctx.fill();
 
   drawJoystick();
 }
