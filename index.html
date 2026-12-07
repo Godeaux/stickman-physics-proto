@@ -15,6 +15,14 @@
     padding: 8px 12px; font-size: 15px; }
   button:active { background: #555; }
   #status { font-size: 13px; color: #aaa; margin-left: auto; }
+  details#tune { width:100%; max-width:800px; box-sizing:border-box; padding:0 14px 8px; font-size:13px; }
+  #tune summary { cursor:pointer; color:#aaa; padding:4px 0; }
+  #tune .grp { color:#888; font-size:11px; text-transform:uppercase; letter-spacing:.08em; margin:8px 0 4px; }
+  #tune .row { display:flex; align-items:center; gap:8px; margin:3px 0; }
+  #tune .row label { width:120px; flex:none; color:#ccc; }
+  #tune .row input { flex:1; min-width:0; accent-color:#888; }
+  #tune .row output { width:46px; flex:none; text-align:right; color:#eee; font-variant-numeric:tabular-nums; }
+  #tune button { font-size:12px; padding:4px 10px; margin-top:8px; }
 </style>
 </head>
 <body>
@@ -26,6 +34,11 @@
     <button id="pause">Pause</button>
     <span id="status">idle · gait 0.00</span>
   </div>
+  <details id="tune">
+    <summary>Tuning — live knobs</summary>
+    <div id="knobs"></div>
+    <button id="defaults">Reset defaults</button>
+  </details>
   <canvas id="c"></canvas>
 </div>
 
@@ -391,6 +404,64 @@ document.getElementById('pause').onclick = (e) => {
   paused=!paused; e.target.textContent=paused?'Play':'Pause';
 };
 window.addEventListener('resize', () => { resize(); });
+
+// ---- tuning panel (scoped so it can't collide with the animation vars) ----
+(function () {
+  const GROUPS = [
+    ['Movement / coast', [
+      ['walkSpeed',20,160,1],
+      ['moveStiffness',20,200,1],
+      ['moveDamping',2,25,0.5],
+      ['brakeStiffness',10,120,1],
+      ['brakeDamping',2,25,0.5],
+    ]],
+    ['Walk cycle', [
+      ['gaitSpeed',2,16,0.5],
+      ['stride',0,30,1],
+    ]],
+    ['Body / gesture', [
+      ['poseFollow',0.1,1,0.05],
+      ['idleSpeed',0.5,6,0.1],
+      ['idleAmp',0,5,0.1],
+      ['gestureSpeed',2,20,0.5],
+    ]],
+    ['Look', [
+      ['lineWidth',4,20,1],
+      ['headRadius',8,28,1],
+    ]],
+  ];
+  const host = document.getElementById('knobs');
+  const initial = {};
+  const fmt = v => Math.round(v * 100) / 100;
+  const rows = [];
+  for (const [group, items] of GROUPS) {
+    const h = document.createElement('div');
+    h.className = 'grp'; h.textContent = group; host.appendChild(h);
+    for (const [key, min, max, step] of items) {
+      initial[key] = CFG[key];
+      const row = document.createElement('div'); row.className = 'row';
+      const label = document.createElement('label'); label.textContent = key;
+      const input = document.createElement('input');
+      input.type = 'range'; input.min = min; input.max = max; input.step = step;
+      input.value = CFG[key];
+      const out = document.createElement('output'); out.textContent = fmt(CFG[key]);
+      input.addEventListener('input', () => {
+        CFG[key] = parseFloat(input.value);
+        out.textContent = fmt(CFG[key]);
+      });
+      row.append(label, input, out);
+      host.appendChild(row);
+      rows.push([key, input, out]);
+    }
+  }
+  document.getElementById('defaults').onclick = () => {
+    for (const [key, input, out] of rows) {
+      CFG[key] = initial[key];
+      input.value = initial[key];
+      out.textContent = fmt(initial[key]);
+    }
+  };
+})();
 
 resize();
 makeStickman(canvas.clientWidth/2, CFG.groundY-60);
