@@ -35,7 +35,7 @@
     <button id="spawn">Spawn enemy</button>
     <button id="ragdoll">Ragdoll</button>
     <button id="pause">Pause</button>
-    <span id="ver">build 14</span>
+    <span id="ver">build 15</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -163,8 +163,10 @@ const WORLD={w:512,h:384};
 
 // Physics constants (scaled from source ~4.8px bone scale).
 const CFG={
-  gravity:0, elbowForce:-0.05, handForce:0.01, kneeForce:0.05,
+  gravity:0, elbowForce:0, handForce:0, kneeForce:0.05,
   headForce:-2, hipForce:-0.65, footForce:1.5, // your tuned posture values
+  // Natural idle arms come from weak neck->hand constraints, not arm forces.
+  armLinkRest:38, armLinkK:0.05,
   damping:0.99, iterations:1, groundY:0, groundFriction:0.5, bounce:0.5,
   headNudge:0.02, stepImpulse:2, liftImpulse:1.5, stepInterval:0.45,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5,
@@ -209,6 +211,9 @@ function makeActor(kind,classId,cx,cy,enemyKind){
 
 function applyModes(a){
   const M=MODES[a.weaponMode]; a.extra=[];
+  // Weak neck->hand links bend the elbows naturally at the sides.
+  a.extra.push([1,5,CFG.armLinkRest,CFG.armLinkK,CFG.armLinkK]);
+  a.extra.push([1,6,CFG.armLinkRest,CFG.armLinkK,CFG.armLinkK]);
   a.extra.push([5,6,M.handRest,M.handK,M.handK]);
   if(M.shoulderK) a.extra.push([3,4,20,M.shoulderK,M.shoulderK]);
 }
@@ -525,7 +530,7 @@ window.addEventListener('resize',()=>{resize();});
     ['Motion',[
       ['headNudge',0,0.2,0.01],['stepImpulse',0,10,0.5],['liftImpulse',0,8,0.5],
       ['stepInterval',0.1,1,0.05],['aimNudge',0,2,0.05],['bodyLean',0,2,0.05],
-      ['contactDamage',0,20,1],
+      ['contactDamage',0,20,1],['armLinkRest',20,60,1],['armLinkK',0,0.2,0.01],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
@@ -539,7 +544,10 @@ window.addEventListener('resize',()=>{resize();});
       const input=document.createElement('input');
       input.type='range';input.min=min;input.max=max;input.step=step;input.value=CFG[key];
       const out=document.createElement('output');out.textContent=fmt(CFG[key]);
-      input.addEventListener('input',()=>{CFG[key]=parseFloat(input.value);out.textContent=fmt(CFG[key]);});
+      input.addEventListener('input',()=>{
+        CFG[key]=parseFloat(input.value); out.textContent=fmt(CFG[key]);
+        if(key==='armLinkRest'||key==='armLinkK') for(const a of actors) applyModes(a);
+      });
       row.append(label,input,out);host.appendChild(row);rows.push([key,input,out]);
     }
   }
