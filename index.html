@@ -57,22 +57,22 @@ const CFG = {
   gravity:       900,  // ragdoll only
   iterations:    8,    // ragdoll only
   groundY:       0,
-  lineWidth:     11,
-  headRadius:    16,
+  lineWidth:     6,    // tuned on phone — lighter marker stroke
+  headRadius:    14,   // tuned on phone
   drag:          0.88, // ragdoll only
-  walkSpeed:     70,   // px/s the figure slides
+  walkSpeed:     160,  // px/s the figure slides
   stride:        14,   // MAX forward/back foot swing (scaled by gait)
-  gaitSpeed:     7,    // rad/s of the walk clock
-  poseFollow:    0.55, // 1 = snap to generated pose; lower = softer
+  gaitSpeed:     12,   // rad/s of the walk clock
+  poseFollow:    0.1,  // 1 = snap to generated pose; lower = softer/bouncier
   subJoints:     2,
-  // procedural knobs
-  moveStiffness:  80,  // how firmly you accelerate when the stick is pushed
-  moveDamping:    11,  // acceleration damping
-  brakeStiffness: 30,  // softer spring on release -> longer coast into idle
+  // procedural knobs — phone-tuned defaults for fluid, bouncy motion
+  moveStiffness:  20,  // soft acceleration
+  moveDamping:    2,   // low damping -> springy, less stiff
+  brakeStiffness: 20,  // soft brake -> longer coast into idle
   brakeDamping:   11,  // critically damped: coasts without reversing
-  idleSpeed:     2.2,  // rad/s of the always-on breathing clock
-  idleAmp:       1.5,  // px of breathing bob
-  gestureSpeed:  8,    // rad/s of the class gesture clock
+  idleSpeed:     0.5,  // slow always-on clock
+  idleAmp:       0,    // no breathing bob
+  gestureSpeed:  10    // rad/s of the class gesture clock
 };
 
 // Named joints: 0 head, 1 neck, 2 hip, 3/4 hands L/R, 5/6 feet L/R,
