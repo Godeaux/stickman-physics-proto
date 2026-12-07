@@ -40,13 +40,15 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.20</span>
+    <span id="ver">v2.21</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
     <summary>Tuning — live knobs</summary>
     <div id="knobs"></div>
     <button id="defaults">Reset defaults</button>
+    <button id="save">Save</button>
+    <button id="load">Load</button>
   </details>
   <canvas id="c"></canvas>
 </div>
@@ -142,6 +144,9 @@ const CFG={
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
   contactRadius:36, contactSweep:1, damageNumbers:1, // generous, swept hit; floating damage text
 };
+const DEFAULTS={...CFG}; // true defaults, captured before any saved values are loaded
+// Restore previously saved values on load; writing still requires explicit Save.
+try{const s=JSON.parse(localStorage.getItem('stickcfg')||'null');if(s)for(const k in CFG)if(s[k]!=null)CFG[k]=s[k];}catch(e){}
 
 const LINKS = [
   [0,1,3.6,0.5,0.5],[1,2,3.6,0.5,0.5],
@@ -566,7 +571,7 @@ window.addEventListener('resize',()=>{resize();});
   for(const [group,items] of GROUPS){
     const h=document.createElement('div');h.className='grp';h.textContent=group;host.appendChild(h);
     for(const [key,min,max,step] of items){
-      initial[key]=CFG[key];
+      initial[key]=DEFAULTS[key];
       const row=document.createElement('div');row.className='row';
       const label=document.createElement('label');label.textContent=key;
       const input=document.createElement('input');input.type='range';input.min=min;input.max=max;input.step=step;input.value=CFG[key];
@@ -579,6 +584,23 @@ window.addEventListener('resize',()=>{resize();});
     for(const [key,input,out] of rows){
       CFG[key]=initial[key];input.value=initial[key];out.textContent=fmt(initial[key]);
     }
+  };
+  // Explicit save/load — nothing is written unless Save is pressed.
+  const store='stickcfg';
+  const apply=vals=>{for(const [key,input,out] of rows){
+    if(vals[key]==null)continue;
+    CFG[key]=vals[key];input.value=vals[key];out.textContent=fmt(vals[key]);
+  }};
+  document.getElementById('save').onclick=ev=>{
+    try{localStorage.setItem(store,JSON.stringify(CFG));ev.target.textContent='Saved ✓';
+      setTimeout(()=>ev.target.textContent='Save',1200);}
+    catch(err){ev.target.textContent='Save failed';}
+  };
+  document.getElementById('load').onclick=ev=>{
+    try{const s=JSON.parse(localStorage.getItem(store)||'null');
+      if(s){apply(s);ev.target.textContent='Loaded ✓';}else ev.target.textContent='None saved';}
+    catch(err){ev.target.textContent='Load failed';}
+    setTimeout(()=>ev.target.textContent='Load',1200);
   };
 })();
 
