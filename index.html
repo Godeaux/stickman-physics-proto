@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v0.3 pulse-gait TEST candidate</title>
+<title>Stickman Physics — v0.3 faithful Yg() TEST candidate</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -41,7 +41,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v0.3-pulse-TEST</span>
+    <span id="ver">v0.3-faithful-TEST</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -139,7 +139,7 @@ const CFG={
   gravity:0.05, damping:0.99, headForce:-2, hipForce:-0.65, footForce:1.5,
   ragdollGravity:0.05, groundY:0, // source ragdoll branch: uniform 0.05
   // Walk is source Yg(): a knee impulse on a cooldown. No foot targets, no body slide.
-  stepForce:16, stepLift:8, stepInterval:0.25, stepNudge:0, // knee force spread smoothly across the step (no one-frame kick)
+  stepForce:20, stepLift:15, stepInterval:0.25, stepNudge:0, // faithful Yg(): one-frame knee kick, source 4/3 scaled 5x
   armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.5, flailHip:1,
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
@@ -270,21 +270,26 @@ function nearestEnemy(a){
   return best;
 }
 
-// v0.3 — source Yg(): walking is a small impulse to one knee on a cooldown.
-// No foot target, no leg phase, no whole-body translation. The bone chain and
-// ground collision turn those nudges into a step, so there is no sawtooth.
+// Faithful port of source Yg()/Zg(): a single-frame kick to the trailing knee
+// on a 15-frame cooldown, plus a small grounded head/neck nudge. No foot
+// targets, no leg phase, no smooth pulse — the source does not do those.
 function moveActor(a,dir,dt){
   if(Math.abs(dir)<0.08)return;
   const s=Math.sign(dir)||1,P=a.pts;
-  a.st=(a.st||0)+dt*Math.abs(dir)/CFG.stepInterval;
-  if(a.st>=1)a.st-=1;
-  // Spread the step force across the whole phase with a smooth sine hump.
-  // A single-frame impulse made the hip velocity jump; a pulse does not.
-  const w=Math.sin(Math.PI*a.st)*dt*60;
-  const trail=s>0?(P[9].x<=P[10].x?7:8):(P[9].x>=P[10].x?7:8);
-  P[trail].x+=s*CFG.stepForce*w*0.25;
-  P[trail].y-=CFG.stepLift*w*0.25;
-  if(CFG.stepNudge){P[0].x+=s*CFG.stepNudge*w;P[1].x+=s*CFG.stepNudge*w;}
+  // Source Za[b] cooldown = 15 ticks (0.25s at 60fps).
+  a.stepCd=(a.stepCd||0)-dt;
+  const grounded=(P[9].y+P[10].y)*0.5>=CFG.groundY-8;
+  if(a.stepCd<=0&&grounded){
+    a.stepCd=CFG.stepInterval;
+    // Source e=0.6 default (tile checks can raise it to 2/4; flat ground uses 0.6).
+    const e=0.6;
+    // Source: kick the knee whose foot trails, forward in the travel direction.
+    const trail=s>0?(P[9].x<=P[10].x?7:8):(P[9].x>=P[10].x?7:8);
+    P[trail].x+=s*CFG.stepForce;        // source x += 4  (scaled 5x)
+    P[trail].y-=CFG.stepLift*e;         // source y -= 3*e (scaled 5x)
+  }
+  // Source Zg(): tiny head/neck nudge on grounded contact.
+  if(CFG.stepNudge&&grounded){P[0].x+=s*CFG.stepNudge;P[1].x+=s*CFG.stepNudge;}
   // Source sa(): a punching weapon has no arm pose target. Instead the arms
   // hang from the bone chain and get alternating velocity nudges on a timer,
   // which makes them flail/swing as the actor walks.
