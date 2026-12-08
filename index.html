@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v0.3 knee-impulse core</title>
+<title>Stickman Physics — v0.3 pulse-gait TEST candidate</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -41,7 +41,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v0.3</span>
+    <span id="ver">v0.3-pulse-TEST</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -139,7 +139,7 @@ const CFG={
   gravity:0.05, damping:0.99, headForce:-2, hipForce:-0.65, footForce:1.5,
   ragdollGravity:0.05, groundY:0, // source ragdoll branch: uniform 0.05
   // Walk is source Yg(): a knee impulse on a cooldown. No foot targets, no body slide.
-  stepForce:4, stepLift:2, stepInterval:0.25, stepNudge:3,
+  stepForce:16, stepLift:8, stepInterval:0.25, stepNudge:0, // knee force spread smoothly across the step (no one-frame kick)
   armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.5, flailHip:1,
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
@@ -276,16 +276,15 @@ function nearestEnemy(a){
 function moveActor(a,dir,dt){
   if(Math.abs(dir)<0.08)return;
   const s=Math.sign(dir)||1,P=a.pts;
-  a.st-=dt*Math.abs(dir);
-  if(a.st<=0){
-    a.st=CFG.stepInterval;
-    // Source picks the knee whose foot trails the direction of travel.
-    const trail=s>0?(P[9].x<=P[10].x?7:8):(P[9].x>=P[10].x?7:8);
-    P[trail].x+=s*CFG.stepForce;
-    P[trail].y-=CFG.stepLift;
-    // Source Zg(): a small forward nudge on the upper body while advancing.
-    P[0].x+=s*CFG.stepNudge;P[1].x+=s*CFG.stepNudge;
-  }
+  a.st=(a.st||0)+dt*Math.abs(dir)/CFG.stepInterval;
+  if(a.st>=1)a.st-=1;
+  // Spread the step force across the whole phase with a smooth sine hump.
+  // A single-frame impulse made the hip velocity jump; a pulse does not.
+  const w=Math.sin(Math.PI*a.st)*dt*60;
+  const trail=s>0?(P[9].x<=P[10].x?7:8):(P[9].x>=P[10].x?7:8);
+  P[trail].x+=s*CFG.stepForce*w*0.25;
+  P[trail].y-=CFG.stepLift*w*0.25;
+  if(CFG.stepNudge){P[0].x+=s*CFG.stepNudge*w;P[1].x+=s*CFG.stepNudge*w;}
   // Source sa(): a punching weapon has no arm pose target. Instead the arms
   // hang from the bone chain and get alternating velocity nudges on a timer,
   // which makes them flail/swing as the actor walks.
@@ -480,7 +479,7 @@ function trackDebug(){
     ['foot10',Math.round(P[10].y),Math.round((P[10].y-P[10].py)*10)/10],
     ['knee7',Math.round(P[7].y), Math.round((P[7].y-P[7].py)*10)/10],
     ['knee8',Math.round(P[8].y), Math.round((P[8].y-P[8].py)*10)/10],
-    ['stepT',(player.st||0).toFixed(2),''],
+    ['stepT',((player.st||0)%1).toFixed(2),''],
     ['flailT',(player.wt||0).toFixed(2),''],
   ];
 }
@@ -566,8 +565,8 @@ window.addEventListener('resize',()=>{resize();});
       ['ragdollGravity',0,1.5,0.05,'Downward pull when the body goes limp.'],
     ]],
     ['Motion',[
-      ['stepForce',0,12,0.5,'Forward impulse on the trailing knee each step.'],
-      ['stepLift',0,8,0.5,'Upward impulse on the trailing knee each step.'],
+      ['stepForce',0,30,1,'Forward impulse on the trailing knee each step.'],
+      ['stepLift',0,20,1,'Upward impulse on the trailing knee each step.'],
       ['stepNudge',0,6,0.5,'Small forward nudge on head and neck each step.'],
       ['stepInterval',0.1,0.6,0.05,'Seconds between knee impulses.'],
       ['armSwing',0,10,0.5,'Size of the arm swing for non-flail modes.'],
