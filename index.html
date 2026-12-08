@@ -41,7 +41,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.24</span>
+    <span id="ver">v2.25</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -247,13 +247,15 @@ function integrate(a,isRagdoll){
 
 // Source Y(): distance constraint.
 function constrainActor(a){
-  const all=a.bones.concat(a.extra);
+  const bx9=a.pts[9].x,by9=a.pts[9].y, all=a.bones.concat(a.extra);
   for(const [i,j,len,kA,kB] of all){
     const A=a.pts[i],B=a.pts[j],dx=B.x-A.x,dy=B.y-A.y,d=Math.hypot(dx,dy)||1e-4;
     const err=len-d,ux=dx/d,uy=dy/d;
     A.x-=ux*err*kA;A.y-=uy*err*kA;
     B.x+=ux*err*kB;B.y+=uy*err*kB;
   }
+  // Diagnostic: how far the bone solver moved the foot this frame (the sawtooth).
+  a.dbgBoneYank=Math.hypot(a.pts[9].x-bx9,a.pts[9].y-by9);
   // Source kb(): swept ground collision with velocity reflection/damping.
   for(const p of a.pts){
     const vx=p.x-p.px,vy=p.y-p.py,dist=Math.hypot(vx,vy);
@@ -466,7 +468,8 @@ function drawActor(a){
 }
 // Live diagnostics: frame-to-frame vertical velocity of the main joints.
 // A jerk shows as one joint's velocity jumping in a single frame.
-const dbg={hits:0,flash:0,prev:{},spike:'-',rows:[]};
+const dbg={hits:0,flash:0,prev:{},spike:'-',rows:[],stepHits:0,stepFlash:0,prevF9:0};
+const STEP_JERK=2; // foot velocity jump that counts as a stepping spike
 function trackDebug(){
   const P=player.pts,keys={hip:2,head:0,f9:9,f10:10,h5:5,h6:6};
   let spike='-',best=0;
@@ -477,6 +480,14 @@ function trackDebug(){
   }
   if(best>CFG.jerkThreshold){dbg.hits++;dbg.flash=10;dbg.spike=spike;}
   if(dbg.flash>0)dbg.flash--;
+  // Step-specific diagnostics: target error, bone yank, velocity jump, overreach.
+  const f9=P[9],sf9=player.sf[9];
+  const fErr=sf9?Math.hypot(f9.x-sf9.x,f9.y-sf9.y):0;
+  const fYank=player.dbgBoneYank||0;
+  const fJump=Math.abs((f9.y-f9.py)-(dbg.prevF9||0));dbg.prevF9=f9.y-f9.py;
+  if(fJump>STEP_JERK){dbg.stepHits++;dbg.stepFlash=10;}
+  if(dbg.stepFlash>0)dbg.stepFlash--;
+  const reach=Math.hypot(f9.x-P[2].x,f9.y-P[2].y);
   dbg.rows=[
     ['hipY', Math.round(P[2].y), Math.round((P[2].y-P[2].py)*10)/10],
     ['headY',Math.round(P[0].y), Math.round((P[0].y-P[0].py)*10)/10],
@@ -486,16 +497,20 @@ function trackDebug(){
     ['flailT',(player.wt||0).toFixed(2),''],
     ['footSmooth',CFG.footSmooth.toFixed(2),''],
     ['swingForce',CFG.swingForce.toFixed(2),''],
+    ['f9 err', Math.round(fErr*10)/10, 'to target'],
+    ['f9 yank',Math.round(fYank*10)/10, 'bone/frame'],
+    ['f9 vJmp',Math.round(fJump*10)/10, 'step jerk'],
+    ['reach', Math.round(reach*10)/10, '/'+Math.round(2*4.8*SCALE)],
   ];
 }
 function drawDebug(){
-  const x=WORLD.w-162,y=6,w=156,h=132;
+  const x=WORLD.w-162,y=6,w=156,h=216;
   ctx.save();
-  ctx.fillStyle=dbg.flash>0?'rgba(255,225,225,0.94)':'rgba(255,255,255,0.9)';
+  ctx.fillStyle=dbg.stepFlash>0?'rgba(255,235,200,0.94)':dbg.flash>0?'rgba(255,225,225,0.94)':'rgba(255,255,255,0.9)';
   ctx.fillRect(x,y,w,h);
-  ctx.strokeStyle=dbg.flash>0?'#c33':'#888';ctx.lineWidth=1;ctx.strokeRect(x,y,w,h);
+  ctx.strokeStyle=dbg.stepFlash>0?'#e93':dbg.flash>0?'#c33':'#888';ctx.lineWidth=1;ctx.strokeRect(x,y,w,h);
   ctx.fillStyle='#222';ctx.font='11px monospace';ctx.textBaseline='top';
-  ctx.fillText('LIVE DEBUG jerk:'+dbg.hits,x+6,y+6);
+  ctx.fillText('STEP jerk:'+dbg.stepHits+' body:'+dbg.hits,x+6,y+6);
   ctx.fillText('spike '+dbg.spike,x+6,y+20);
   let yy=y+38;
   for(const [k,v,vel] of dbg.rows){
