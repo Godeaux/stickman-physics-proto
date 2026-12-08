@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v3.0 faithful Yg() walk</title>
+<title>Stickman Physics — v3.1 source walk + tweak knobs</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -41,7 +41,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v3.0</span>
+    <span id="ver">v3.1</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -140,6 +140,7 @@ const CFG={
   ragdollGravity:0.05, groundY:0, // source ragdoll branch: uniform 0.05
   // Walk is source Yg(): a knee impulse on a cooldown. No foot targets, no body slide.
   stepForce:20, stepLift:15, stepInterval:0.25, stepNudge:0, // faithful Yg(): one-frame knee kick, source 4/3 scaled 5x
+  stepE:0.6, // source Yg() lift multiplier; 0.6 flat ground, tile probe raises it to 2/4 when climbing
   armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.5, flailHip:1,
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
@@ -281,8 +282,9 @@ function moveActor(a,dir,dt){
   const grounded=(P[9].y+P[10].y)*0.5>=CFG.groundY-8;
   if(a.stepCd<=0&&grounded){
     a.stepCd=CFG.stepInterval;
-    // Source e=0.6 default (tile checks can raise it to 2/4; flat ground uses 0.6).
-    const e=0.6;
+    // Source e=0.6 default; the source tile probe raises it to 2/4 when climbing.
+    // Exposed as a knob in v3.1 so you can dial in a higher knee-raise step.
+    const e=CFG.stepE;
     // Source: kick the knee whose foot trails, forward in the travel direction.
     const trail=s>0?(P[9].x<=P[10].x?7:8):(P[9].x>=P[10].x?7:8);
     P[trail].x+=s*CFG.stepForce;        // source x += 4  (scaled 5x)
@@ -572,6 +574,7 @@ window.addEventListener('resize',()=>{resize();});
     ['Motion',[
       ['stepForce',0,30,1,'Forward impulse on the trailing knee each step.'],
       ['stepLift',0,20,1,'Upward impulse on the trailing knee each step.'],
+      ['stepE',0.6,4,0.2,'Knee-raise multiplier from source: 0.6 flat, 2/4 = big step.'],
       ['stepNudge',0,6,0.5,'Small forward nudge on head and neck each step.'],
       ['stepInterval',0.1,0.6,0.05,'Seconds between knee impulses.'],
       ['armSwing',0,10,0.5,'Size of the arm swing for non-flail modes.'],
