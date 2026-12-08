@@ -41,7 +41,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.22</span>
+    <span id="ver">v2.23</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -144,20 +144,21 @@ const CFG={
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
   contactRadius:36, contactSweep:1, damageNumbers:1, // generous, swept hit; floating damage text
+  viewScale:1, // render zoom: 1 = normal, lower = smaller on screen (physics unchanged)
 };
 const DEFAULTS={...CFG}; // true defaults, captured before any saved values are loaded
 // Restore previously saved values on load; writing still requires explicit Save.
 try{const s=JSON.parse(localStorage.getItem('stickcfg')||'null');if(s)for(const k in CFG)if(s[k]!=null)CFG[k]=s[k];}catch(e){}
 
 const LINKS = [
-  [0,1,3.6,0.5,0.5],[1,2,3.6,0.5,0.5],
+  [0,1,2.8,0.5,0.5],[1,2,3.6,0.5,0.5],
   [1,3,4.8,0.5,0.5],[1,4,4.8,0.5,0.5],
   [3,5,4.8,0.5,0.5],[4,6,4.8,0.5,0.5],
   [2,7,4.8,0.5,0.5],[2,8,4.8,0.5,0.5],
   [7,9,4.8,0.5,0.5],[8,10,4.8,0.5,0.5],
   [7,8,6,0.1,0.1],
 ];
-const START=[[0,-36],[0,-18],[0,0],[-20,-6],[20,-6],[-20,18],[20,18],
+const START=[[0,-28],[0,-18],[0,0],[-20,-6],[20,-6],[-20,18],[20,18],
              [-10,22],[10,22],[-10,46],[10,46]];
 
 let actors=[],projectiles=[],floats=[],player=null,camX=0,endless=false,spawnT=1.2,runTime=0;
@@ -411,7 +412,8 @@ function step(dt){
   projectiles=projectiles.filter(p=>p.life>0);
   for(const f of floats){f.y+=f.vy*dt;f.life-=dt;}
   floats=floats.filter(f=>f.life>0);
-  actors=actors.filter(a=>a.kind==='player'||(a.alive||a.pts[0].y<CFG.groundY+50)&&(!endless||a.pts[2].x>camX-80));
+  const cullX=camX+WORLD.w/2-WORLD.w/(2*CFG.viewScale)-80;
+  actors=actors.filter(a=>a.kind==='player'||(a.alive||a.pts[0].y<CFG.groundY+50)&&(!endless||a.pts[2].x>cullX));
   if(debugOn&&player)trackDebug();
 }
 
@@ -501,8 +503,11 @@ function drawDebug(){
 
 function draw(){
   ctx.clearRect(0,0,WORLD.w,WORLD.h);
-  ctx.save();ctx.translate(-camX,0); // world space: everything below follows the camera
-  ctx.strokeStyle='#333';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(camX,CFG.groundY);ctx.lineTo(camX+WORLD.w,CFG.groundY);ctx.stroke();
+  ctx.save();
+  // Zoom about screen center, pinned to the ground line. Physics stays in world units.
+  ctx.translate(WORLD.w/2,CFG.groundY);ctx.scale(CFG.viewScale,CFG.viewScale);ctx.translate(-WORLD.w/2,-CFG.groundY);
+  ctx.translate(-camX,0); // world space: everything below follows the camera
+  ctx.strokeStyle='#333';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(camX-WORLD.w,CFG.groundY);ctx.lineTo(camX+2*WORLD.w,CFG.groundY);ctx.stroke();
   for(const a of actors)if(a.alive)drawActor(a);
   for(const p of projectiles){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
   for(const f of floats){ctx.save();ctx.globalAlpha=Math.min(1,f.life/0.4);
@@ -583,6 +588,7 @@ window.addEventListener('resize',()=>{resize();});
       ['damageNumbers',0,1,1,'Show floating damage numbers on hits.'],
       ['impulseScale',1,8,0.5,'Multiplier on the push strength of every attack.'],
       ['jerkThreshold',2,10,0.5,'Velocity jump that counts as a spike in the debug panel.'],
+      ['viewScale',0.5,1,0.05,'Render zoom: 1 is normal, lower makes the character smaller on screen.'],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
