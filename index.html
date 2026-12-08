@@ -24,6 +24,7 @@
   #tune summary{cursor:pointer;color:#aaa;padding:4px 0;}
   #tune .grp{color:#888;font-size:11px;text-transform:uppercase;letter-spacing:.08em;margin:8px 0 4px;}
   #tune .row{display:flex;align-items:center;gap:8px;margin:3px 0;}
+  #tune .desc{color:#999;font-size:11px;line-height:1.25;margin:-2px 0 6px 128px;}
   #tune .row label{width:120px;flex:none;color:#ccc;}
   #tune .row input{flex:1;min-width:0;accent-color:#888;}
   #tune .row output{width:46px;flex:none;text-align:right;color:#eee;font-variant-numeric:tabular-nums;}
@@ -40,7 +41,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v2.21</span>
+    <span id="ver">v2.22</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -551,26 +552,44 @@ window.addEventListener('resize',()=>{resize();});
 (function(){
   const GROUPS=[
     ['Source physics',[
-      ['gravity',0,0.2,0.005],['damping',0.95,1,0.005],
-      ['headForce',-3,0,0.05],['hipForce',-2,0,0.05],['footForce',0,2,0.05],
-      ['ragdollGravity',0,1.5,0.05],
+      ['gravity',0,0.2,0.005,'Downward pull on every joint while standing.'],
+      ['damping',0.95,1,0.005,'How much motion carries over each frame (0.99 keeps 99%).'],
+      ['headForce',-3,0,0.05,'Upward lift on the head; keeps the body standing tall.'],
+      ['hipForce',-2,0,0.05,'Upward lift on the hips; keeps the body from collapsing.'],
+      ['footForce',0,2,0.05,'Downward push on the feet; anchors them to the ground.'],
+      ['ragdollGravity',0,1.5,0.05,'Downward pull when the body goes limp.'],
     ]],
     ['Motion',[
-      ['gaitSpeed',0.3,1.2,0.05],['stepInterval',0.1,1,0.05],['stride',0,30,1],['lift',0,20,1],
-      ['footK',0.05,1,0.05],['armSwing',0,10,0.5],['armFollow',0.02,0.3,0.01],
-      ['flailForce',0,20,1],['flailInterval',0.1,1,0.05],['flailHip',0,3,0.5],
-      ['punchAlternate',0,1,1],
-      ['footSmooth',0,0.95,0.05],['swingForce',0,1,0.05],
-      ['standoff',20,80,1],['actorSep',10,60,1],['brainRamp',10,120,5],['brainSmooth',0.02,0.4,0.01],
-      ['contactDamage',0,20,1],['contactRadius',0,80,1],['contactSweep',0,1,1],['damageNumbers',0,1,1],
-      ['impulseScale',1,8,0.5],['jerkThreshold',2,10,0.5],
+      ['gaitSpeed',0.3,1.2,0.05,'How fast the character moves forward when walking.'],
+      ['stepInterval',0.1,1,0.05,'Seconds for one full step cycle.'],
+      ['stride',0,30,1,'How far each foot reaches forward and back.'],
+      ['lift',0,20,1,'How high the feet raise during a step.'],
+      ['footK',0.05,1,0.05,'How hard feet snap to their step targets (1 = instantly).'],
+      ['armSwing',0,10,0.5,'Size of the arm swing for non-flail modes.'],
+      ['armFollow',0.02,0.3,0.01,'How fast posed arms chase their target positions.'],
+      ['flailForce',0,20,1,'Strength of the random arm nudges while walking.'],
+      ['flailInterval',0.1,1,0.05,'Seconds between each arm-flail nudge.'],
+      ['flailHip',0,3,0.5,'Small upward nudge to the hips on each flail.'],
+      ['punchAlternate',0,1,1,'Force left-right alternating punches instead of nearest hand.'],
+      ['footSmooth',0,0.95,0.05,'How much foot targets are eased (0 = instant, higher = smoother).'],
+      ['swingForce',0,1,0.05,'Foot force during a lifted step, as a fraction of normal.'],
+      ['standoff',20,80,1,'Distance an enemy tries to keep from you.'],
+      ['actorSep',10,60,1,'Minimum spacing between bodies before they push apart.'],
+      ['brainRamp',10,120,5,'How quickly an enemy decides which way to go.'],
+      ['brainSmooth',0.02,0.4,0.01,'How much enemy movement is smoothed.'],
+      ['contactDamage',0,20,1,'Health lost per hit.'],
+      ['contactRadius',0,80,1,'How close a punch must get to count as a hit.'],
+      ['contactSweep',0,1,1,'Check the whole travel of the punch, not just its final position.'],
+      ['damageNumbers',0,1,1,'Show floating damage numbers on hits.'],
+      ['impulseScale',1,8,0.5,'Multiplier on the push strength of every attack.'],
+      ['jerkThreshold',2,10,0.5,'Velocity jump that counts as a spike in the debug panel.'],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
   const fmt=v=>Math.round(v*1000)/1000;
   for(const [group,items] of GROUPS){
     const h=document.createElement('div');h.className='grp';h.textContent=group;host.appendChild(h);
-    for(const [key,min,max,step] of items){
+    for(const [key,min,max,step,desc] of items){
       initial[key]=DEFAULTS[key];
       const row=document.createElement('div');row.className='row';
       const label=document.createElement('label');label.textContent=key;
@@ -578,6 +597,7 @@ window.addEventListener('resize',()=>{resize();});
       const out=document.createElement('output');out.textContent=fmt(CFG[key]);
       input.addEventListener('input',()=>{CFG[key]=parseFloat(input.value);out.textContent=fmt(CFG[key]);});
       row.append(label,input,out);host.appendChild(row);rows.push([key,input,out]);
+      if(desc){const d=document.createElement('div');d.className='desc';d.textContent=desc;host.appendChild(d);}
     }
   }
   document.getElementById('defaults').onclick=()=>{
