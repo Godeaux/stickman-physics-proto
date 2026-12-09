@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v4.4 source-style facing (no mirror)</title>
+<title>Stickman Physics — v4.5 swing velocity fix</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -52,7 +52,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v4.4</span>
+    <span id="ver">v4.5</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -104,6 +104,9 @@ const MODES = {
     impulse(){},
     pose(a,dt){
       const P=a.pts,nk=P[1],k=0.5;
+      // A swing owns the sword hand. Posing it during the swing fights the
+      // arc every frame and pumps the cancelled momentum into the hip.
+      if(a.gearState.sword&&a.gearState.sword.t!=null)return;
       let sx=0,sy=0;
       // Option A: no facing mirror. Source has no facing flag; the sword arm
       // stays on its own side so going left cannot invert the skeleton.
