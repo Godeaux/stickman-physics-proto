@@ -268,15 +268,3 @@ scripted motion, it is fighting the design.
   subsystems, intentionally not sharing state.
   - Source: `Pg.prototype.b` draws from `step[a]` (weapon type) at fixed indices
     `5`/`6` and never reads `g[a]`; `sa` hit-tests `this.a[a][g[a]]`.
-
-### Consequences for our Knight
-
-- Sword graphic at hand `6`, shield at hand `5` — fixed overlay positions, not
-  bindings. They cannot migrate or stack.
-- `activeHand` is set on fire and cleared on contact or expiry; never persisted
-  as "which hand holds what".
-- Blade visual angle is the continuous shoulder→hand direction; the hit segment
-  may aim separately via `aimAng`.
-- `sword_swingImpulse` is a multiplier on the one-frame impulse, not a pose
-  strength.
-- Dead knobs are deleted, not left disconnected in the panel.
