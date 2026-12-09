@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v4.6 source-style knight TEST</title>
+<title>Stickman Physics — v4.7 debug dummy + manual attack</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -52,7 +52,10 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v4.6-source-TEST</span>
+    <button id="dummy">Spawn dummy</button>
+    <button id="manual">Manual: off</button>
+    <button id="attack">Attack</button>
+    <span id="ver">v4.7</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -148,6 +151,9 @@ const ENEMIES = {
   // For a non-humanoid, set aimAt to its equivalent vital joint (2 = hip).
   grunt:{name:'Grunt',classId:'knight',hp:20,brain:'chase',aimAt:0},
   mage:{name:'Mage',classId:'magician',hp:12,brain:'keepDistance',keepAt:110,aimAt:0},
+  // Debug-only: stands still, gentle jab, 1 damage every 3 seconds.
+  dummy:{name:'Dummy',classId:'brawler',hp:999,brain:'stand',aimAt:0,
+    cooldown:3,damage:1,attackImpulse:1},
 };
 
 const canvas=document.getElementById('c');
@@ -300,7 +306,7 @@ function segHit(h,q,R){const ax=h.px,ay=h.py,bx=h.x,by=h.y;
   const dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy;
   const t=L2?Math.max(0,Math.min(1,((q.x-ax)*dx+(q.y-ay)*dy)/L2)):0;
   return Math.hypot(q.x-(ax+t*dx),q.y-(ay+t*dy))<R;}
-let mode='alive',paused=false,debugOn=true;
+let mode='alive',paused=false,debugOn=true,manualAttack=false;
 // Pure left/right input. value.x is only ever -1, 0, or +1 — no analog values.
 const held={left:new Set(),right:new Set()};let keyLeft=false,keyRight=false;
 const joy={value:{x:0}};
@@ -322,7 +328,10 @@ function makeActor(kind,classId,cx,cy,enemyKind){
     modes,weaponMode:modes[0],gear:C.gear||[],gearState:{},
     hp:kind==='player'?999:(E?E.hp:10),
     brain:E?E.brain:null,
-    range:C.stats.range,attackImpulse:C.stats.attackImpulse,cooldownMax:C.stats.cooldown,
+    range:C.stats.range,
+    attackImpulse:E&&E.attackImpulse!=null?E.attackImpulse:C.stats.attackImpulse,
+    cooldownMax:E&&E.cooldown!=null?E.cooldown:C.stats.cooldown,
+    damage:E&&E.damage!=null?E.damage:null,
     cd:0,targetX:cx,alive:true,ragdoll:false,
     brainX:0,wp:0,wt:0,st:0,
   };
@@ -487,7 +496,8 @@ function combat(a,target,dt){
           :Math.hypot(q.x-h.x,q.y-h.y)<CFG.contactRadius;
         if(near){hit=true;break;}
       }
-      if(hit){target.hp-=CFG.contactDamage;popDamage(h.x,h.y,CFG.contactDamage);
+      if(hit){const dm=a.damage!=null?a.damage:CFG.contactDamage;
+        target.hp-=dm;popDamage(h.x,h.y,dm);
         if(target.hp<=0){target.alive=false;target.ragdoll=true;}}
     }
     a.cd=a.cooldownMax;
@@ -497,6 +507,7 @@ function combat(a,target,dt){
 function hurt(a){for(const p of a.pts){p.px=p.x-(Math.random()-0.5)*3;p.py=p.y-(Math.random()-0.5)*3;}}
 
 function brainDir(a,target){
+  if(a.brain==='stand')return 0;
   if(!target){a.brainX*=0.9;return a.brainX;}
   const dx=target.pts[2].x-a.pts[2].x,ad=Math.abs(dx),sgn=Math.sign(dx)||1;
   const E=ENEMIES[a.enemyKind];
@@ -535,7 +546,10 @@ function step(dt){
       const t=nearestEnemy(a);
       moveActor(a,brainDir(a,t),dt);
       combat(a,t,dt);
-    }else if(mode==='alive')combat(a,nearestEnemy(a),dt);
+    }else if(mode==='alive'){
+      if(manualAttack){if(a.cd>0)a.cd-=dt;}
+      else combat(a,nearestEnemy(a),dt);
+    }
     integrate(a,false);constrainActor(a);
     for(const k of a.gear) GEAR[k].step(a,dt);
   }
@@ -722,6 +736,13 @@ document.getElementById('reset').onclick=()=>{reset();document.getElementById('c
 document.getElementById('classbtn').onclick=()=>{const ids=Object.keys(CLASSES),i=ids.indexOf(player.classId);setClass(ids[(i+1)%ids.length]);};
 document.getElementById('modebtn').onclick=()=>{const i=player.modes.indexOf(player.weaponMode);player.weaponMode=player.modes[(i+1)%player.modes.length];applyModes(player);document.getElementById('modebtn').textContent='Mode:'+player.weaponMode;};
 document.getElementById('spawn').onclick=()=>spawnEnemy();
+document.getElementById('dummy').onclick=()=>spawnEnemy('dummy');
+document.getElementById('manual').onclick=e=>{
+  manualAttack=!manualAttack;
+  e.target.textContent=manualAttack?'Manual: on':'Manual: off';};
+document.getElementById('attack').onclick=()=>{
+  if(manualAttack&&mode==='alive'&&player&&player.alive)
+    combat(player,nearestEnemy(player),1/60);};
 document.getElementById('endless').onclick=e=>{endless=!endless;e.target.textContent=endless?'Endless: on':'Endless';reset();};
 document.getElementById('ragdoll').onclick=e=>{
   if(mode==='alive'){
