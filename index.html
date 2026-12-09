@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v4.7 debug dummy + manual attack</title>
+<title>Stickman Physics — v4.8 transient hand + impulse bash</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v4.7</span>
+    <span id="ver">v4.8</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -183,37 +183,36 @@ const GEAR={
     dir(a){const P=a.pts,h=P[6],s=P[4],dx=h.x-s.x,dy=h.y-s.y,d=Math.hypot(dx,dy)||1;return{x:dx/d,y:dy/d};},
     tip(a,ang){const h=a.pts[6],L=CFG.sword_bladeLength;return{x:h.x+Math.cos(ang)*L,y:h.y+Math.sin(ang)*L};},
     start(a,target,d){
-      // Source Pg.sa(): one-frame jab to the hand farther from the target,
-      // opposite elbow counter, small hip recoil, active hand recorded.
+      // Source style: one-frame impulse on the item's own hand toward the
+      // target, opposite shoulder counter, hip recoil, transient claim.
       const g=a.gearState.sword||(a.gearState.sword={}),P=a.pts,aim=aimPoint(target,a);
-      const r=(P[9].x+P[10].x)*0.5,s=r<aim.x?1:-1,k=a.attackImpulse*CFG.impulseScale;
-      const hand=s>0?(P[5].x<P[6].x?5:6):(P[5].x>P[6].x?5:6);
-      P[hand].x+=s*k;P[hand===5?4:3].x-=s*k;P[2].y+=1;
-      a.activeHand=hand;g.hand=hand;
+      const r=(P[9].x+P[10].x)*0.5,s=r<aim.x?1:-1,k=a.attackImpulse*CFG.impulseScale,h=this.hand;
+      P[h].x+=s*k;P[h===5?4:3].x-=s*k;P[2].y+=1;
+      a.activeHand=h;
       g.live=CFG.sword_liveTime;g.hit=new Set();
-      g.aimAng=Math.atan2(aim.y-P[hand].y,aim.x-P[hand].x);
-      g.ptx=P[hand].x;g.pty=P[hand].y;
+      g.aimAng=Math.atan2(aim.y-P[h].y,aim.x-P[h].x);
+      g.ptx=P[h].x;g.pty=P[h].y;
     },
     step(a,dt){
       const g=a.gearState.sword;if(!g||g.live==null||g.live<=0)return;
       g.live-=dt;
-      const P=a.pts,h=P[g.hand||a.activeHand||6],ang=g.aimAng;
+      const P=a.pts,h=P[a.activeHand||this.hand],ang=g.aimAng;
       const L=CFG.sword_bladeLength,t={x:h.x+Math.cos(ang)*L,y:h.y+Math.sin(ang)*L};
       for(const e of actors){
         if(e===a||!e.alive||e.ragdoll||g.hit.has(e))continue;
         let near=false;
         for(const q of e.pts)if(ptSegDist(q.x,q.y,h.x,h.y,t.x,t.y)<CFG.contactRadius||segHit({x:t.x,y:t.y,px:g.ptx,py:g.pty},q,CFG.contactRadius)){near=true;break;}
         if(!near)continue;
-        g.hit.add(e);
+        g.hit.add(e);a.activeHand=null; // source clears g[a] on contact
         e.hp-=CFG.sword_slashDamage;popDamage(t.x,t.y,CFG.sword_slashDamage);
         if(CFG.sword_hitKnockback){const nx=e.pts[2].x-h.x,ny=e.pts[2].y-h.y,dd=Math.hypot(nx,ny)||1;
           for(const q of e.pts){q.px-=nx/dd*CFG.sword_hitKnockback;q.py-=ny/dd*CFG.sword_hitKnockback;}}
         if(e.hp<=0){e.alive=false;e.ragdoll=true;}
       }
-      g.ptx=t.x;g.pty=t.y;if(g.live<=0)g.live=null;
+      g.ptx=t.x;g.pty=t.y;if(g.live<=0){g.live=null;a.activeHand=null;}
     },
     draw(a){
-      const g=a.gearState.sword,h=a.pts[g&&g.hand||a.activeHand||6],v=this.dir(a);
+      const g=a.gearState.sword,h=a.pts[this.hand],v=this.dir(a);
       const ang=g&&g.live>0?g.aimAng:Math.atan2(v.y,v.x);
       const t=this.tip(a,ang),px=-Math.sin(ang)*5,py=Math.cos(ang)*5;
       ctx.beginPath();ctx.moveTo(h.x,h.y);ctx.lineTo(t.x,t.y);ctx.stroke();
@@ -233,7 +232,7 @@ const GEAR={
       readyForward:[4,-4,12,1,'Shield hand offset ahead of neck in ready stance.'],
       readyHeight:[12,-10,30,1,'Shield hand height offset from neck in ready stance.'],
     },
-    bar(a){const h=a.pts[5],g=a.gearState.shield||(a.gearState.shield={}),e=nearestEnemy(a);
+    bar(a){const h=a.pts[this.hand],g=a.gearState.shield||(a.gearState.shield={}),e=nearestEnemy(a);
       let tx=a.face||1,ty=0;
       if(e&&e.alive){const dx=e.pts[2].x-h.x,dy=e.pts[2].y-h.y,d=Math.hypot(dx,dy)||1;
         if(d<CFG.shield_trackRange){tx=dx/d;ty=dy/d;}}
@@ -250,9 +249,17 @@ const GEAR={
           let hit=false;
           for(const q of e.pts)if(ptSegDist(q.x,q.y,B.ax,B.ay,B.bx,B.by)<CFG.shield_radius){hit=true;break;}
           if(!hit)continue;
+          // Source-style bash: transient claim on the shield hand, one-frame
+          // impulse toward the target, opposite shoulder counter, hip recoil.
+          // Physics carries the bar across; the claim is released this frame.
+          const P=a.pts,aim=aimPoint(e,a);
+          const r=(P[9].x+P[10].x)*0.5,s=r<aim.x?1:-1,k=a.attackImpulse*CFG.impulseScale;
+          a.activeHand=this.hand;
+          P[this.hand].x+=s*k;P[this.hand===5?4:3].x-=s*k;P[2].y+=1;
           const nx=e.pts[2].x-B.h.x,ny=e.pts[2].y-B.h.y,d=Math.hypot(nx,ny)||1,kb=CFG.shield_knockback;
           for(const q of e.pts){q.px-=nx/d*kb;q.py-=ny/d*kb;}
           B.h.px+=nx/d*CFG.shield_recoil;B.h.py+=ny/d*CFG.shield_recoil;
+          a.activeHand=null;
           g.cd=CFG.shield_cooldown;break;
         }
       }
