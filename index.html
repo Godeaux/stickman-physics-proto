@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v4.3 copy-report button</title>
+<title>Stickman Physics — v4.4 source-style facing (no mirror)</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -52,7 +52,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v4.3</span>
+    <span id="ver">v4.4</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -102,12 +102,14 @@ const MODES = {
   slash: {label:'slash', handRest:12, handK:0.5, gear:'sword', projectile:null,
     armExtra:[[5,6,48,0.02,0.02]],
     impulse(){},
-    pose(a,dt,s){
+    pose(a,dt){
       const P=a.pts,nk=P[1],k=0.5;
       let sx=0,sy=0;
+      // Option A: no facing mirror. Source has no facing flag; the sword arm
+      // stays on its own side so going left cannot invert the skeleton.
       for(const [i,tx,ty] of [
-        [5,nk.x+s*CFG.shield_readyForward,nk.y+CFG.shield_readyHeight],
-        [6,nk.x+s*CFG.sword_readyForward,nk.y+CFG.sword_readyRise]]){
+        [5,nk.x+CFG.shield_readyForward,nk.y+CFG.shield_readyHeight],
+        [6,nk.x+CFG.sword_readyForward,nk.y+CFG.sword_readyRise]]){
         const p=P[i],dx=(tx-p.x)*k,dy=(ty-p.y)*k;
         p.x+=dx;p.y+=dy;sx+=dx;sy+=dy;
       }
@@ -424,7 +426,7 @@ function nearestEnemy(a){
 function moveActor(a,dir,dt){
   const s=Math.sign(dir)||1,P=a.pts,M=MODES[a.weaponMode];
   if(Math.abs(dir)>=0.08)a.face=s;
-  if(M.pose)M.pose(a,dt,a.face||s);
+  if(M.pose)M.pose(a,dt);
   if(Math.abs(dir)<0.08)return;
   // Source Za[b] cooldown = 15 ticks (0.25s at 60fps).
   a.stepCd=(a.stepCd||0)-dt;
