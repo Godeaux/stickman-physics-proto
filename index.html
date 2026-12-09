@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v3.2 layout + live arms + aim knob</title>
+<title>Stickman Physics — v4 knight gear</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -52,7 +52,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v3.2</span>
+    <span id="ver">v4</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -81,10 +81,10 @@ const CLASSES = {
     stats:{range:110, attackImpulse:6, cooldown:0.6},
     modes:['punch'],
   },
-  fighter: {
-    name:'Fighter', color:'#111', headRadius:10, lineWidth:6,
-    stats:{range:130, attackImpulse:4, cooldown:0.5},
-    modes:['melee','punch'],
+  knight: {
+    name:'Knight', color:'#111', headRadius:10, lineWidth:6,
+    stats:{range:150, attackImpulse:4, cooldown:0.5},
+    modes:['slash'], gear:['sword','shield'],
   },
   magician: {
     name:'Magician', color:'#111', headRadius:10, lineWidth:6,
@@ -94,6 +94,8 @@ const CLASSES = {
 };
 
 const MODES = {
+  slash: {label:'slash', handRest:12, handK:0.5, gear:'sword', projectile:null,
+    impulse(){}},
   punch: {label:'punch', handRest:6, handK:0, flail:true, projectile:null,
     impulse(a,nx,ny,fired){
       if(!fired) return;
@@ -138,7 +140,7 @@ const MODES = {
 const ENEMIES = {
   // aimAt: joint index attacks are aimed at. 0 = head (humanoid default).
   // For a non-humanoid, set aimAt to its equivalent vital joint (2 = hip).
-  grunt:{name:'Grunt',classId:'fighter',hp:20,brain:'chase',aimAt:0},
+  grunt:{name:'Grunt',classId:'knight',hp:20,brain:'chase',aimAt:0},
   mage:{name:'Mage',classId:'magician',hp:12,brain:'keepDistance',keepAt:110,aimAt:0},
 };
 
@@ -149,6 +151,98 @@ const WORLD={w:512,h:384};
 // Source algorithms use a small skeleton (bones 3.6/4.8/6). We render at 5x by
 // keeping the original visual skeleton size, and scaling forces the same way.
 const SCALE=5;
+const GEAR={
+  sword:{
+    hand:6,
+    params:{
+      bladeLength:[34,8,90,1,'Sword blade length.'],
+      slashReach:[95,30,180,2,'Max reach of a normal slash.'],
+      stabReach:[150,60,240,2,'Reach of a stab; fires beyond slash reach.'],
+      swingTime:[0.28,0.08,0.8,0.02,'Seconds for one slash or stab.'],
+      arcOvershoot:[0.4,0,1.5,0.05,'Extra arc past the target angle.'],
+      slashDamage:[12,0,40,1,'Damage from a blade slash.'],
+      stabDamage:[18,0,50,1,'Damage from a blade stab.'],
+      hitKnockback:[4,0,30,1,'Knockback on a blade hit.'],
+      stabLunge:[9,0,30,1,'Lunge impulse on the blade hand and hip for a stab.'],
+    },
+    dir(a){const P=a.pts,h=P[6],s=P[4],dx=h.x-s.x,dy=h.y-s.y,d=Math.hypot(dx,dy)||1;return{x:dx/d,y:dy/d};},
+    tip(a,ang){const h=a.pts[6],L=CFG.sword_bladeLength;return{x:h.x+Math.cos(ang)*L,y:h.y+Math.sin(ang)*L};},
+    start(a,target,d){
+      const g=a.gearState.sword||(a.gearState.sword={}),h=a.pts[6],aim=aimPoint(target,a);
+      const v=this.dir(a),cur=Math.atan2(v.y,v.x),want=Math.atan2(aim.y-h.y,aim.x-h.x);
+      const stab=d>CFG.sword_slashReach&&d<=CFG.sword_stabReach,delta=angDiff(want,cur);
+      g.type=stab?'stab':'slash';g.from=cur;
+      g.to=stab?want:want+(delta>=0?1:-1)*CFG.sword_arcOvershoot;
+      g.t=0;g.dur=CFG.sword_swingTime;g.angle=cur;g.hit=new Set();
+      const t=this.tip(a,cur);g.ptx=t.x;g.pty=t.y;
+      if(stab){const nx=Math.cos(want),ny=Math.sin(want),L=CFG.sword_stabLunge;
+        h.x+=nx*L;h.y+=ny*L;a.pts[2].x+=nx*L*0.6;a.pts[2].y+=ny*L*0.6;}
+    },
+    step(a,dt){
+      const g=a.gearState.sword;if(!g||g.t==null)return;
+      g.t+=dt;const u=Math.min(1,g.t/g.dur);
+      g.angle=g.from+(g.to-g.from)*(u<0.5?2*u*u:1-Math.pow(-2*u+2,2)/2);
+      const h=a.pts[6],t=this.tip(a,g.angle);
+      for(const e of actors){
+        if(e===a||!e.alive||e.ragdoll||g.hit.has(e))continue;
+        let near=false;
+        for(const q of e.pts)if(ptSegDist(q.x,q.y,h.x,h.y,t.x,t.y)<CFG.contactRadius||segHit({x:t.x,y:t.y,px:g.ptx,py:g.pty},q,CFG.contactRadius)){near=true;break;}
+        if(!near)continue;
+        g.hit.add(e);
+        const dmg=g.type==='stab'?CFG.sword_stabDamage:CFG.sword_slashDamage;
+        e.hp-=dmg;popDamage(t.x,t.y,dmg);
+        if(CFG.sword_hitKnockback){const nx=e.pts[2].x-h.x,ny=e.pts[2].y-h.y,dd=Math.hypot(nx,ny)||1;
+          for(const q of e.pts){q.px-=nx/dd*CFG.sword_hitKnockback;q.py-=ny/dd*CFG.sword_hitKnockback;}}
+        if(e.hp<=0){e.alive=false;e.ragdoll=true;}
+      }
+      g.ptx=t.x;g.pty=t.y;if(u>=1)g.t=null;
+    },
+    draw(a){
+      const h=a.pts[6],g=a.gearState.sword;
+      const ang=g&&g.t!=null?g.angle:Math.atan2(this.dir(a).y,this.dir(a).x);
+      const t=this.tip(a,ang),px=-Math.sin(ang)*5,py=Math.cos(ang)*5;
+      ctx.beginPath();ctx.moveTo(h.x,h.y);ctx.lineTo(t.x,t.y);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(h.x+px,h.y+py);ctx.lineTo(h.x-px,h.y-py);ctx.stroke();
+    },
+  },
+  shield:{
+    hand:5,
+    params:{
+      size:[24,8,60,1,'Shield bar length.'],
+      radius:[32,8,80,1,'Enemy joint distance that triggers a bash.'],
+      knockback:[14,0,60,1,'Knockback impulse from one shield bash.'],
+      cooldown:[0.4,0.05,1.5,0.05,'Seconds between shield bashes.'],
+      recoil:[0.4,0,2,0.05,'Small opposite impulse to the shield bearer.'],
+    },
+    bar(a){const h=a.pts[5],s=a.pts[3],dx=h.x-s.x,dy=h.y-s.y,d=Math.hypot(dx,dy)||1;
+      const ux=dx/d,uy=dy/d,px=-uy,py=ux,half=CFG.shield_size/2;
+      return{ax:h.x+px*half,ay:h.y+py*half,bx:h.x-px*half,by:h.y-py*half,h};},
+    step(a,dt){
+      const g=a.gearState.shield||(a.gearState.shield={});
+      if(g.cd>0)g.cd-=dt;else{
+        const B=this.bar(a);
+        for(const e of actors){
+          if(e===a||!e.alive||e.ragdoll)continue;
+          let hit=false;
+          for(const q of e.pts)if(ptSegDist(q.x,q.y,B.ax,B.ay,B.bx,B.by)<CFG.shield_radius){hit=true;break;}
+          if(!hit)continue;
+          const nx=e.pts[2].x-B.h.x,ny=e.pts[2].y-B.h.y,d=Math.hypot(nx,ny)||1,kb=CFG.shield_knockback;
+          for(const q of e.pts){q.px-=nx/d*kb;q.py-=ny/d*kb;}
+          B.h.px+=nx/d*CFG.shield_recoil;B.h.py+=ny/d*CFG.shield_recoil;
+          g.cd=CFG.shield_cooldown;break;
+        }
+      }
+    },
+    draw(a){const B=this.bar(a),w=ctx.lineWidth;ctx.lineWidth=Math.max(3,w+1);
+      ctx.beginPath();ctx.moveTo(B.ax,B.ay);ctx.lineTo(B.bx,B.by);ctx.stroke();ctx.lineWidth=w;},
+  },
+};
+function angDiff(to,from){let d=(to-from)%(Math.PI*2);if(d>Math.PI)d-=Math.PI*2;if(d<-Math.PI)d+=Math.PI*2;return d;}
+function ptSegDist(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy||1;
+  let t=((px-ax)*dx+(py-ay)*dy)/l2;t=t<0?0:t>1?1:t;return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));}
+const gearDefaults={};
+for(const [gn,g] of Object.entries(GEAR))
+  for(const [k,[v]] of Object.entries(g.params))gearDefaults[gn+'_'+k]=v;
 const CFG={
   gravity:0.05, damping:0.99, headForce:-2, hipForce:-0.65, footForce:1.5,
   ragdollGravity:0.05, groundY:0, // source ragdoll branch: uniform 0.05
@@ -162,6 +256,7 @@ const CFG={
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
   contactRadius:36, contactSweep:1, damageNumbers:1, // generous, swept hit; floating damage text
   viewScale:1, // render zoom: 1 = normal, lower = smaller on screen (physics unchanged)
+  ...gearDefaults,
 };
 const DEFAULTS={...CFG}; // true defaults, captured before any saved values are loaded
 // Restore previously saved values on load; writing still requires explicit Save.
@@ -206,7 +301,7 @@ function makeActor(kind,classId,cx,cy,enemyKind){
   const E=enemyKind?ENEMIES[enemyKind]:null;
   return {
     kind,classId,enemyKind,skeleton:s,pts:s.pts,lines:s.lines,bones:s.bones,extra:s.extra,
-    modes,weaponMode:modes[0],
+    modes,weaponMode:modes[0],gear:C.gear||[],gearState:{},
     hp:kind==='player'?999:(E?E.hp:10),
     brain:E?E.brain:null,
     range:C.stats.range,attackImpulse:C.stats.attackImpulse,cooldownMax:C.stats.cooldown,
@@ -221,6 +316,7 @@ function applyModes(a){
   a.extra.push([1,6,42,M.handK,M.handK]);
   a.extra.push([5,6,M.handRest,M.handK,M.handK]);
   if(M.shoulderK) a.extra.push([3,4,20,M.shoulderK,M.shoulderK]);
+  for(const k of a.gear) a.gearState[k]={};
 }
 
 function reset(){
@@ -355,7 +451,8 @@ function combat(a,target,dt){
   const fired=d<a.range&&a.cd<=0;
   if(fired){
     M.impulse(a,nx,ny,true);
-    if(M.projectile){
+    if(M.gear) GEAR[M.gear].start(a,target,d);
+    else if(M.projectile){
       projectiles.push({x:hand.x,y:hand.y,vx:nx*M.projectile.speed,vy:ny*M.projectile.speed,
         life:1.2,color:M.projectile.color,team:a.kind,target,
         joint:aimJointFor(target,a)});
@@ -416,6 +513,7 @@ function step(dt){
       moveActor(a,brainDir(a,t),dt);
       combat(a,t,dt);
     }else if(mode==='alive')combat(a,nearestEnemy(a),dt);
+    for(const k of a.gear) GEAR[k].step(a,dt);
     integrate(a,false);constrainActor(a);
   }
   separateActors();
@@ -486,6 +584,7 @@ function drawActor(a){
   ctx.lineCap='round';ctx.lineJoin='round';
   for(const [i,j] of a.lines){ctx.beginPath();ctx.moveTo(a.pts[i].x,a.pts[i].y);ctx.lineTo(a.pts[j].x,a.pts[j].y);ctx.stroke();}
   ctx.fillStyle=C.color;ctx.beginPath();ctx.arc(a.pts[0].x,a.pts[0].y,C.headRadius,0,Math.PI*2);ctx.fill();
+  for(const k of a.gear) GEAR[k].draw(a);
 }
 // Live diagnostics: frame-to-frame vertical velocity of the main joints.
 // A jerk shows as one joint's velocity jumping in a single frame.
@@ -572,7 +671,8 @@ function updateLive(){
     arm.join(' '),
     'aim→'+(aim?'p'+aimJointFor(t,player):'none')+' nx='+(dx/d).toFixed(2)+' ny='+(dy/d).toFixed(2)+' d='+Math.round(d),
     'hand='+(player.activeHand||'-'),'cd='+player.cd.toFixed(2),
-    'impulse='+fmtNum(player.attackImpulse*CFG.impulseScale)].join(' · ');
+    'impulse='+fmtNum(player.attackImpulse*CFG.impulseScale),
+    'sword='+((player.gearState.sword&&player.gearState.sword.type)||'-')].join(' · ');
 }
 function frame(now){
   const elapsed=Math.min((now-last)/1000,0.1);last=now;
@@ -644,6 +744,8 @@ window.addEventListener('resize',()=>{resize();});
       ['jerkThreshold',2,10,0.5,'Velocity jump that counts as a spike in the debug panel.'],
       ['viewScale',0.2,1,0.05,'Render zoom: 1 is normal, lower makes the character smaller on screen.'],
     ]],
+    ...Object.entries(GEAR).map(([gn,g])=>[gn+' gear',
+      Object.entries(g.params).map(([k,[v,min,max,st,desc]])=>[gn+'_'+k,min,max,st,desc])]),
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
   const fmt=v=>Math.round(v*1000)/1000;
