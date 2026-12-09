@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v4.2 stance fix + debug panel</title>
+<title>Stickman Physics — v4.3 copy-report button</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -52,7 +52,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v4.2</span>
+    <span id="ver">v4.3</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -63,7 +63,12 @@
       <button id="defaults">Reset defaults</button>
       <button id="save">Save</button>
       <button id="load">Load</button>
+      <button id="report">Copy report</button>
     </div>
+    <textarea id="reportout" readonly spellcheck="false"
+      style="display:none;width:100%;box-sizing:border-box;margin-top:4px;height:150px;
+      background:#232326;color:#8c8;border:1px solid #444;border-radius:4px;
+      font:11px/1.35 ui-monospace,Menlo,monospace;padding:5px"></textarea>
   </details>
   <canvas id="c"></canvas>
 </div>
@@ -820,6 +825,26 @@ window.addEventListener('resize',()=>{resize();});
       if(s){apply(s);ev.target.textContent='Loaded ✓';}else ev.target.textContent='None saved';}
     catch(err){ev.target.textContent='Load failed';}
     setTimeout(()=>ev.target.textContent='Load',1200);
+  };
+  // Copy a compact live report: version, class/mode/face, only changed knobs,
+  // and the measurements that matter for debugging. Fits in one Discord message.
+  document.getElementById('report').onclick=async ev=>{
+    const diff=[];for(const k of Object.keys(DEFAULTS))if(CFG[k]!==DEFAULTS[k])diff.push(k+'='+fmt(CFG[k]));
+    const P=player&&player.pts,nk=P&&P[1],sh4=P&&P[4];
+    const gs=player&&player.gearState.sword,sh=player&&player.gearState.shield;
+    const aim=P&&nearestEnemy(player)?aimPoint(nearestEnemy(player),player):null;
+    const lines=[
+      document.getElementById('ver').textContent+' | '+(player?CLASSES[player.classId].name+'/'+player.weaponMode:'-')+' face='+((player&&player.face)||1),
+      'CFG '+(diff.length?diff.join(' '):'(all defaults)'),
+      P?('hip='+Math.round(P[2].x)+','+Math.round(P[2].y)+' h5=['+Math.round(P[5].x-nk.x)+','+Math.round(P[5].y-nk.y)+'] h6=['+Math.round(P[6].x-nk.x)+','+Math.round(P[6].y-nk.y)+'] blade='+Math.round(Math.atan2(P[6].y-sh4.y,P[6].x-sh4.x)*100)/100):'',
+      'gear sword='+((gs&&gs.type)||'-')+(gs&&gs.t!=null?' t='+gs.t.toFixed(2):'')+' shield='+(sh&&sh.cd>0?'cd='+sh.cd.toFixed(2):'ready'),
+      'aim '+(aim?'p'+aimJointFor(nearestEnemy(player),player):'none')+' enemies='+actors.filter(a=>a.kind==='enemy'&&a.alive).length,
+      'dbg stepJ='+dbg.stepHits+' body='+dbg.hits+' spike='+dbg.spike,
+    ].join('\n');
+    const out=document.getElementById('reportout');out.value=lines;out.style.display='block';out.focus();out.select();
+    try{await navigator.clipboard.writeText(lines);ev.target.textContent='Copied ✓';}
+    catch(err){ev.target.textContent='Select+Copy';}
+    setTimeout(()=>ev.target.textContent='Copy report',1600);
   };
 })();
 
