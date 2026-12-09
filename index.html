@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v4.9 continuous blade angle + knob cleanup</title>
+<title>Stickman Physics — v5.0 sword swing impulse knob</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v4.9</span>
+    <span id="ver">v5.0</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -168,6 +168,7 @@ const GEAR={
     hand:6,
     params:{
       bladeLength:[34,8,90,1,'Sword blade length.'],
+      swingImpulse:[1,0,4,0.1,'Sword swing strength multiplier (Knight slash only).'],
       liveTime:[0.25,0.05,1,0.05,'How long the jab hand stays live for contact.'],
       slashDamage:[12,0,40,1,'Damage from a blade slash.'],
       hitKnockback:[4,0,30,1,'Knockback on a blade hit.'],
@@ -178,7 +179,7 @@ const GEAR={
       // Source style: one-frame impulse on the item's own hand toward the
       // target, opposite shoulder counter, hip recoil, transient claim.
       const g=a.gearState.sword||(a.gearState.sword={}),P=a.pts,aim=aimPoint(target,a);
-      const r=(P[9].x+P[10].x)*0.5,s=r<aim.x?1:-1,k=a.attackImpulse*CFG.impulseScale,h=this.hand;
+      const r=(P[9].x+P[10].x)*0.5,s=r<aim.x?1:-1,k=a.attackImpulse*CFG.impulseScale*CFG.sword_swingImpulse,h=this.hand;
       P[h].x+=s*k;P[h===5?4:3].x-=s*k;P[2].y+=1;
       a.activeHand=h;
       g.live=CFG.sword_liveTime;g.hit=new Set();
