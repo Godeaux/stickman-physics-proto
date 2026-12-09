@@ -3,6 +3,11 @@
 A guide to understand the whole system and rebuild it yourself.
 Everything below describes the actual code in `index.html` (build 21).
 
+> **Status note:** sections 1–11 document the earlier build-21 engine (sine foot
+targets, positional walking, arm-follow). The prototype is now **v5.1**. See
+**§12 Design principles** for the ratified source-derived contract, and
+`index.html` for current behavior.
+
 ## 0. The big picture
 
 There are two layers, and keeping them separate is the whole design:
@@ -233,3 +238,45 @@ The tuning panel (bottom of the page) exposes nearly every constant live.
 `stride`, `lift`, `footK` control the walk; `armSwing`, `armFollow`, `armLinkRest`
 control the arms; `headForce`, `hipForce`, `footForce` control posture. Move one
 slider at a time and watch what breaks — that is the fastest way to build intuition.
+
+## 12. Design principles (source-derived, ratified)
+
+These are the patterns that kept appearing when we inspected the game source.
+They are the contract for new work: if a change needs a persistent pose or a
+scripted motion, it is fighting the design.
+
+- **Impulse-driven** — actions are one-frame nudges to velocity; physics produces
+  the motion. This is the distinctive one. Its opposite is *pose-driven* or
+  *kinematic*, which is exactly the rigidity we removed.
+  - Source: `Pg.prototype.sa` does `this.a[a][5].x += 4` once, with an
+    opposite-shoulder counter and a hip nudge. No target position is ever set.
+- **Transient action state** — `g[a]` / `activeHand` exists only during the action
+  and is cleared on contact. No persistent "who holds what" ownership. The hand
+  is a claim, not a binding.
+  - Source: `set()` initializes `g[a] = -1`; `sa`/`ta`/`ua` set it on fire and
+    reset it to `-1` on hit or expiry.
+- **Constraint-based / Verlet** — the skeleton is points plus distance
+  constraints (`Y`, `W`), with velocity implicit in current-vs-previous position.
+  - Source: every attack method ends with the same `Y(a[0],a[1],…)`,
+    `Y(a[1],a[2],…)` block. `px/py` are never stored as a separate velocity.
+- **Emergent / procedural animation** — motion is a consequence of local rules
+  and constraints, not authored keyframes or poses.
+  - Source: standing, walking, and weapon arcs are all outputs of forces +
+    constraints. There is no animation track.
+- **Presentation decoupled from simulation** — the renderer draws weapons at
+  fixed hand indices by weapon type; the hit-test reads the transient hand. Two
+  subsystems, intentionally not sharing state.
+  - Source: `Pg.prototype.b` draws from `step[a]` (weapon type) at fixed indices
+    `5`/`6` and never reads `g[a]`; `sa` hit-tests `this.a[a][g[a]]`.
+
+### Consequences for our Knight
+
+- Sword graphic at hand `6`, shield at hand `5` — fixed overlay positions, not
+  bindings. They cannot migrate or stack.
+- `activeHand` is set on fire and cleared on contact or expiry; never persisted
+  as "which hand holds what".
+- Blade visual angle is the continuous shoulder→hand direction; the hit segment
+  may aim separately via `aimAng`.
+- `sword_swingImpulse` is a multiplier on the one-frame impulse, not a pose
+  strength.
+- Dead knobs are deleted, not left disconnected in the panel.
