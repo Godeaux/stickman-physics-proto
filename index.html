@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v4 knight gear</title>
+<title>Stickman Physics — v4.1 knight stance + shoulder sweep</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -52,7 +52,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v4</span>
+    <span id="ver">v4.1</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -95,7 +95,16 @@ const CLASSES = {
 
 const MODES = {
   slash: {label:'slash', handRest:12, handK:0.5, gear:'sword', projectile:null,
-    impulse(){}},
+    armExtra:[[5,6,48,0.02,0.02]],
+    impulse(){},
+    pose(a,dt,s){
+      const P=a.pts,nk=P[1],k=0.5;
+      for(const [i,tx,ty] of [
+        [5,nk.x+s*CFG.shield_readyForward,nk.y+CFG.shield_readyHeight],
+        [6,nk.x+s*CFG.sword_readyForward,nk.y+CFG.sword_readyRise]]){
+        const p=P[i];p.x+=(tx-p.x)*k;p.y+=(ty-p.y)*k;
+      }
+    }},
   punch: {label:'punch', handRest:6, handK:0, flail:true, projectile:null,
     impulse(a,nx,ny,fired){
       if(!fired) return;
@@ -164,16 +173,20 @@ const GEAR={
       stabDamage:[18,0,50,1,'Damage from a blade stab.'],
       hitKnockback:[4,0,30,1,'Knockback on a blade hit.'],
       stabLunge:[9,0,30,1,'Lunge impulse on the blade hand and hip for a stab.'],
+      readyForward:[36,0,44,1,'Sword hand offset ahead of neck in ready stance.'],
+      readyRise:[-6,-20,10,1,'Sword hand height offset from neck in ready stance.'],
     },
     dir(a){const P=a.pts,h=P[6],s=P[4],dx=h.x-s.x,dy=h.y-s.y,d=Math.hypot(dx,dy)||1;return{x:dx/d,y:dy/d};},
     tip(a,ang){const h=a.pts[6],L=CFG.sword_bladeLength;return{x:h.x+Math.cos(ang)*L,y:h.y+Math.sin(ang)*L};},
     start(a,target,d){
       const g=a.gearState.sword||(a.gearState.sword={}),h=a.pts[6],aim=aimPoint(target,a);
-      const v=this.dir(a),cur=Math.atan2(v.y,v.x),want=Math.atan2(aim.y-h.y,aim.x-h.x);
+      const sh=a.pts[4],v=this.dir(a),cur=Math.atan2(v.y,v.x);
+      const want=Math.atan2(aim.y-sh.y,aim.x-sh.x);
       const stab=d>CFG.sword_slashReach&&d<=CFG.sword_stabReach,delta=angDiff(want,cur);
       g.type=stab?'stab':'slash';g.from=cur;
       g.to=stab?want:want+(delta>=0?1:-1)*CFG.sword_arcOvershoot;
       g.t=0;g.dur=CFG.sword_swingTime;g.angle=cur;g.hit=new Set();
+      g.r=Math.hypot(h.x-sh.x,h.y-sh.y);
       const t=this.tip(a,cur);g.ptx=t.x;g.pty=t.y;
       if(stab){const nx=Math.cos(want),ny=Math.sin(want),L=CFG.sword_stabLunge;
         h.x+=nx*L;h.y+=ny*L;a.pts[2].x+=nx*L*0.6;a.pts[2].y+=ny*L*0.6;}
@@ -182,7 +195,9 @@ const GEAR={
       const g=a.gearState.sword;if(!g||g.t==null)return;
       g.t+=dt;const u=Math.min(1,g.t/g.dur);
       g.angle=g.from+(g.to-g.from)*(u<0.5?2*u*u:1-Math.pow(-2*u+2,2)/2);
-      const h=a.pts[6],t=this.tip(a,g.angle);
+      const sh=a.pts[4],h=a.pts[6],r=g.r||24;
+      h.x=sh.x+Math.cos(g.angle)*r;h.y=sh.y+Math.sin(g.angle)*r;h.px=h.x;h.py=h.y;
+      const t=this.tip(a,g.angle);
       for(const e of actors){
         if(e===a||!e.alive||e.ragdoll||g.hit.has(e))continue;
         let near=false;
@@ -198,8 +213,7 @@ const GEAR={
       g.ptx=t.x;g.pty=t.y;if(u>=1)g.t=null;
     },
     draw(a){
-      const h=a.pts[6],g=a.gearState.sword;
-      const ang=g&&g.t!=null?g.angle:Math.atan2(this.dir(a).y,this.dir(a).x);
+      const h=a.pts[6],v=this.dir(a),ang=Math.atan2(v.y,v.x);
       const t=this.tip(a,ang),px=-Math.sin(ang)*5,py=Math.cos(ang)*5;
       ctx.beginPath();ctx.moveTo(h.x,h.y);ctx.lineTo(t.x,t.y);ctx.stroke();
       ctx.beginPath();ctx.moveTo(h.x+px,h.y+py);ctx.lineTo(h.x-px,h.y-py);ctx.stroke();
@@ -213,10 +227,19 @@ const GEAR={
       knockback:[14,0,60,1,'Knockback impulse from one shield bash.'],
       cooldown:[0.4,0.05,1.5,0.05,'Seconds between shield bashes.'],
       recoil:[0.4,0,2,0.05,'Small opposite impulse to the shield bearer.'],
+      trackRange:[140,20,300,5,'How far the shield turns to face an enemy.'],
+      trackSpeed:[0.18,0.02,1,0.02,'How fast the shield rotates to face the enemy.'],
+      readyForward:[4,-4,12,1,'Shield hand offset ahead of neck in ready stance.'],
+      readyHeight:[12,-10,30,1,'Shield hand height offset from neck in ready stance.'],
     },
-    bar(a){const h=a.pts[5],s=a.pts[3],dx=h.x-s.x,dy=h.y-s.y,d=Math.hypot(dx,dy)||1;
-      const ux=dx/d,uy=dy/d,px=-uy,py=ux,half=CFG.shield_size/2;
-      return{ax:h.x+px*half,ay:h.y+py*half,bx:h.x-px*half,by:h.y-py*half,h};},
+    bar(a){const h=a.pts[5],g=a.gearState.shield||(a.gearState.shield={}),e=nearestEnemy(a);
+      let tx=a.face||1,ty=0;
+      if(e&&e.alive){const dx=e.pts[2].x-h.x,dy=e.pts[2].y-h.y,d=Math.hypot(dx,dy)||1;
+        if(d<CFG.shield_trackRange){tx=dx/d;ty=dy/d;}}
+      g.fx=g.fx==null?tx:g.fx+(tx-g.fx)*CFG.shield_trackSpeed;
+      g.fy=g.fy==null?ty:g.fy+(ty-g.fy)*CFG.shield_trackSpeed;
+      const fd=Math.hypot(g.fx,g.fy)||1,ux=g.fx/fd,uy=g.fy/fd,px=-uy,py=ux,half=CFG.shield_size/2;
+      return{ax:h.x+px*half,ay:h.y+py*half,bx:h.x-px*half,by:h.y-py*half,h,nx:ux,ny:uy};},
     step(a,dt){
       const g=a.gearState.shield||(a.gearState.shield={});
       if(g.cd>0)g.cd-=dt;else{
@@ -312,9 +335,12 @@ function makeActor(kind,classId,cx,cy,enemyKind){
 
 function applyModes(a){
   const M=MODES[a.weaponMode]; a.extra=[];
-  a.extra.push([1,5,42,M.handK,M.handK]);
-  a.extra.push([1,6,42,M.handK,M.handK]);
-  a.extra.push([5,6,M.handRest,M.handK,M.handK]);
+  if(M.armExtra) for(const e of M.armExtra) a.extra.push(e.slice());
+  else{
+    a.extra.push([1,5,42,M.handK,M.handK]);
+    a.extra.push([1,6,42,M.handK,M.handK]);
+    a.extra.push([5,6,M.handRest,M.handK,M.handK]);
+  }
   if(M.shoulderK) a.extra.push([3,4,20,M.shoulderK,M.shoulderK]);
   for(const k of a.gear) a.gearState[k]={};
 }
@@ -387,8 +413,10 @@ function nearestEnemy(a){
 // on a 15-frame cooldown, plus a small grounded head/neck nudge. No foot
 // targets, no leg phase, no smooth pulse — the source does not do those.
 function moveActor(a,dir,dt){
+  const s=Math.sign(dir)||1,P=a.pts,M=MODES[a.weaponMode];
+  if(Math.abs(dir)>=0.08)a.face=s;
+  if(M.pose)M.pose(a,dt,a.face||s);
   if(Math.abs(dir)<0.08)return;
-  const s=Math.sign(dir)||1,P=a.pts;
   // Source Za[b] cooldown = 15 ticks (0.25s at 60fps).
   a.stepCd=(a.stepCd||0)-dt;
   const grounded=(P[9].y+P[10].y)*0.5>=CFG.groundY-8;
@@ -407,7 +435,7 @@ function moveActor(a,dir,dt){
   // Source sa(): a punching weapon has no arm pose target. Instead the arms
   // hang from the bone chain and get alternating velocity nudges on a timer,
   // which makes them flail/swing as the actor walks.
-  if(MODES[a.weaponMode].flail){
+  if(M.flail){
     a.wt-=dt*Math.abs(dir);
     if(a.wt<=0){
       a.wt=CFG.flailInterval;
@@ -416,7 +444,7 @@ function moveActor(a,dir,dt){
       else{if(h5.x>h6.x){h5.x-=F;P[4].x+=F;}else{h6.x-=F;P[3].x+=F;}}
       P[2].y+=CFG.flailHip;
     }
-  }else{
+  }else if(!M.pose){
     a.wp=(a.wp||0)+dt*7*Math.abs(dir);
     const sw=Math.sin(a.wp)*CFG.armSwing,nk=a.pts[1];
     for(const [i,tx,ty] of [[3,nk.x-20+sw,nk.y+12],[4,nk.x+20-sw,nk.y+12],
@@ -513,8 +541,8 @@ function step(dt){
       moveActor(a,brainDir(a,t),dt);
       combat(a,t,dt);
     }else if(mode==='alive')combat(a,nearestEnemy(a),dt);
-    for(const k of a.gear) GEAR[k].step(a,dt);
     integrate(a,false);constrainActor(a);
+    for(const k of a.gear) GEAR[k].step(a,dt);
   }
   separateActors();
   if(endless&&player)camX=player.pts[2].x-WORLD.w/2;
