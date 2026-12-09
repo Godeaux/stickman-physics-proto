@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v3.1 source walk + tweak knobs</title>
+<title>Stickman Physics — v3.2 layout + live arms + aim knob</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -13,21 +13,32 @@
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   #wrap{display:flex;flex-direction:column;align-items:center;}
   canvas{background:#f4f1ea;touch-action:none;display:block;}
-  #bar{width:100%;max-width:800px;padding:10px 14px;box-sizing:border-box;
-    display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
-  button{background:#333;color:#eee;border:1px solid #555;border-radius:8px;
-    padding:8px 12px;font-size:15px;}
+  #bar{width:100%;max-width:800px;padding:4px 8px;box-sizing:border-box;
+    display:flex;gap:4px;flex-wrap:nowrap;align-items:center;overflow-x:auto;}
+  button{background:#333;color:#eee;border:1px solid #555;border-radius:6px;
+    padding:4px 7px;font-size:12px;white-space:nowrap;}
   button:active{background:#555;}
-  #status{font-size:13px;color:#aaa;margin-left:auto;}
-  #ver{font-size:11px;color:#888;border:1px solid #444;border-radius:4px;padding:2px 5px;}
-  details#tune{width:100%;max-width:800px;box-sizing:border-box;padding:0 14px 8px;font-size:13px;}
-  #tune summary{cursor:pointer;color:#aaa;padding:4px 0;}
-  #tune .grp{color:#888;font-size:11px;text-transform:uppercase;letter-spacing:.08em;margin:8px 0 4px;}
-  #tune .row{display:flex;align-items:center;gap:8px;margin:3px 0;}
-  #tune .desc{color:#999;font-size:11px;line-height:1.25;margin:-2px 0 6px 128px;}
-  #tune .row label{width:120px;flex:none;color:#ccc;}
-  #tune .row input{flex:1;min-width:0;accent-color:#888;}
-  #tune .row output{width:46px;flex:none;text-align:right;color:#eee;font-variant-numeric:tabular-nums;}
+  #status{font-size:10px;color:#aaa;margin-left:auto;white-space:nowrap;}
+  #ver{font-size:9px;color:#888;border:1px solid #444;border-radius:4px;padding:1px 4px;white-space:nowrap;}
+  details#tune{width:100%;max-width:800px;box-sizing:border-box;padding:0 8px 6px;font-size:12px;}
+  #tune summary{cursor:pointer;color:#aaa;padding:3px 0;}
+  /* Knobs: one horizontal scroll strip; each knob is two rows (slider + text). */
+  #knobs{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:3px 0 4px;
+    -webkit-overflow-scrolling:touch;}
+  #knobs .kcard{flex:0 0 148px;display:flex;flex-direction:column;gap:2px;
+    border-left:2px solid #444;padding-left:5px;}
+  #knobs .grp{flex:0 0 44px;color:#888;font-size:9px;line-height:1.15;
+    text-transform:uppercase;letter-spacing:.04em;display:flex;align-items:center;}
+  #knobs .row{display:flex;align-items:center;gap:3px;}
+  #knobs .row label{width:66px;flex:none;color:#ccc;font-size:10px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #knobs .row input{flex:1;min-width:0;accent-color:#888;height:14px;}
+  #knobs .row output{width:32px;flex:none;text-align:right;color:#eee;font-size:10px;
+    font-variant-numeric:tabular-nums;}
+  #knobs .desc{color:#999;font-size:9px;line-height:1.2;height:22px;overflow:hidden;}
+  #live{font:10px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#8c8;
+    background:#232326;border-radius:4px;padding:4px 6px;margin-top:3px;
+    white-space:nowrap;overflow-x:auto;}
 </style>
 </head>
 <body>
@@ -41,15 +52,18 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v3.1</span>
+    <span id="ver">v3.2</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
-    <summary>Tuning — live knobs</summary>
+    <summary>Tuning — live knobs (scroll sideways)</summary>
     <div id="knobs"></div>
-    <button id="defaults">Reset defaults</button>
-    <button id="save">Save</button>
-    <button id="load">Load</button>
+    <div id="live"></div>
+    <div style="display:flex;gap:4px;margin-top:4px">
+      <button id="defaults">Reset defaults</button>
+      <button id="save">Save</button>
+      <button id="load">Load</button>
+    </div>
   </details>
   <canvas id="c"></canvas>
 </div>
@@ -141,6 +155,8 @@ const CFG={
   // Walk is source Yg(): a knee impulse on a cooldown. No foot targets, no body slide.
   stepForce:20, stepLift:15, stepInterval:0.25, stepNudge:0, // faithful Yg(): one-frame knee kick, source 4/3 scaled 5x
   stepE:0.6, // source Yg() lift multiplier; 0.6 flat ground, tile probe raises it to 2/4 when climbing
+  aimJoint:0, // tweak layer: joint YOUR attacks aim at (0 head = source, 2 hip)
+  enemyAimJoint:0, // tweak layer: joint ENEMY attacks aim at (0 head = source, 2 hip)
   armSwing:5, armFollow:0.06, flailForce:4, flailInterval:0.5, flailHip:1,
   standoff:42, actorSep:30, brainRamp:40, brainSmooth:0.08,
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
@@ -315,15 +331,24 @@ function moveActor(a,dir,dt){
   }
 }
 
-function aimPoint(a){
-  const E=a.enemyKind?ENEMIES[a.enemyKind]:null;
-  return a.pts[E&&E.aimAt!=null?E.aimAt:0]; // head by default
+// Which joint an attack aims at. Defaults come from ENEMIES[*].aimAt (head,
+// matching source); the two tweak knobs override that per attacker side.
+function aimJointFor(target,attacker){
+  if(attacker&&attacker.kind==='player'){
+    if(CFG.aimJoint)return CFG.aimJoint;
+  }else if(CFG.enemyAimJoint)return CFG.enemyAimJoint;
+  const E=target&&target.enemyKind?ENEMIES[target.enemyKind]:null;
+  return (E&&E.aimAt!=null)?E.aimAt:0;
+}
+function aimPoint(target,attacker){
+  if(!target)return null;
+  return target.pts[aimJointFor(target,attacker)]||target.pts[0];
 }
 
 function combat(a,target,dt){
   if(!target||!target.alive||!a.alive)return;
   if(a.cd>0)a.cd-=dt;
-  const hand=a.pts[6], aim=aimPoint(target);
+  const hand=a.pts[6], aim=aimPoint(target,a);
   const dx=aim.x-hand.x,dy=aim.y-hand.y;
   const d=Math.hypot(dx,dy)||1,nx=dx/d,ny=dy/d;
   const M=MODES[a.weaponMode];
@@ -332,7 +357,8 @@ function combat(a,target,dt){
     M.impulse(a,nx,ny,true);
     if(M.projectile){
       projectiles.push({x:hand.x,y:hand.y,vx:nx*M.projectile.speed,vy:ny*M.projectile.speed,
-        life:1.2,color:M.projectile.color,team:a.kind,target});
+        life:1.2,color:M.projectile.color,team:a.kind,target,
+        joint:aimJointFor(target,a)});
     }else{
       // Judge contact from the hand that actually fired, against any joint.
       const h=a.pts[a.activeHand||6];let hit=false;
@@ -406,7 +432,7 @@ function step(dt){
   for(const p of projectiles){
     p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
     if(p.target&&p.target.alive){
-      const aim=aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
+      const aim=p.target.pts[p.joint]||aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
       if(d<14){p.target.hp-=5;popDamage(p.x,p.y,5);p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
     }
   }
@@ -527,11 +553,32 @@ function draw(){
 
 const FIXED_DT=1/60;
 let last=performance.now(),acc=0,lastStatus='';
+// Live arm readout: shows the values that drive the current weapon mode, so
+// you can watch the arm math change as you tune (works for any future mode).
+const fmtNum=v=>v==null?'-':Math.round(v*100)/100;
+let liveTick=0;
+function updateLive(){
+  if(++liveTick%4)return; // throttle DOM writes
+  const el=document.getElementById('live');if(!el)return;
+  if(!player||mode!=='alive'){el.textContent='—';return;}
+  const M=MODES[player.weaponMode],P=player.pts;
+  const t=nearestEnemy(player),aim=aimPoint(t,player);
+  const dx=aim?aim.x-P[6].x:0,dy=aim?aim.y-P[6].y:0,d=Math.hypot(dx,dy)||1;
+  const arm=[];
+  for(const k of ['handK','handRest','shoulderK'])if(M[k]!=null)arm.push(k+'='+fmtNum(M[k]));
+  if(M.projectile)arm.push('proj='+M.projectile.speed);
+  arm.push('flail='+(M.flail?'yes':'no'));
+  el.textContent=[CLASSES[player.classId].name+'/'+player.weaponMode,
+    arm.join(' '),
+    'aim→'+(aim?'p'+aimJointFor(t,player):'none')+' nx='+(dx/d).toFixed(2)+' ny='+(dy/d).toFixed(2)+' d='+Math.round(d),
+    'hand='+(player.activeHand||'-'),'cd='+player.cd.toFixed(2),
+    'impulse='+fmtNum(player.attackImpulse*CFG.impulseScale)].join(' · ');
+}
 function frame(now){
   const elapsed=Math.min((now-last)/1000,0.1);last=now;
   if(!paused){acc+=elapsed;let n=0;while(acc>=FIXED_DT&&n<5){step(FIXED_DT);acc-=FIXED_DT;n++;}}
   else acc=0;
-  draw();
+  draw();updateLive();
   const st=mode==='alive'
     ?(endless?'ENDLESS · ':'')+(joy.value.x===1?'walk ▶':joy.value.x===-1?'◀ walk':'idle')+' · '+CLASSES[player.classId].name+' · '+actors.filter(a=>a.kind==='enemy'&&a.alive).length+' enemies'
     :'RAGDOLL';
@@ -575,6 +622,8 @@ window.addEventListener('resize',()=>{resize();});
       ['stepForce',0,30,1,'Forward impulse on the trailing knee each step.'],
       ['stepLift',0,20,1,'Upward impulse on the trailing knee each step.'],
       ['stepE',0.6,4,0.2,'Knee-raise multiplier from source: 0.6 flat, 2/4 = big step.'],
+      ['aimJoint',0,2,1,'Your attacks aim here: 0 head (source), 2 hip.'],
+      ['enemyAimJoint',0,2,1,'Enemy attacks aim here: 0 head (source), 2 hip.'],
       ['stepNudge',0,6,0.5,'Small forward nudge on head and neck each step.'],
       ['stepInterval',0.1,0.6,0.05,'Seconds between knee impulses.'],
       ['armSwing',0,10,0.5,'Size of the arm swing for non-flail modes.'],
@@ -599,16 +648,18 @@ window.addEventListener('resize',()=>{resize();});
   const host=document.getElementById('knobs'),initial={},rows=[];
   const fmt=v=>Math.round(v*1000)/1000;
   for(const [group,items] of GROUPS){
-    const h=document.createElement('div');h.className='grp';h.textContent=group;host.appendChild(h);
+    const g=document.createElement('div');g.className='grp';g.textContent=group;host.appendChild(g);
     for(const [key,min,max,step,desc] of items){
       initial[key]=DEFAULTS[key];
+      const card=document.createElement('div');card.className='kcard';
       const row=document.createElement('div');row.className='row';
-      const label=document.createElement('label');label.textContent=key;
+      const label=document.createElement('label');label.textContent=key;label.title=key;
       const input=document.createElement('input');input.type='range';input.min=min;input.max=max;input.step=step;input.value=CFG[key];
       const out=document.createElement('output');out.textContent=fmt(CFG[key]);
       input.addEventListener('input',()=>{CFG[key]=parseFloat(input.value);out.textContent=fmt(CFG[key]);});
-      row.append(label,input,out);host.appendChild(row);rows.push([key,input,out]);
-      if(desc){const d=document.createElement('div');d.className='desc';d.textContent=desc;host.appendChild(d);}
+      row.append(label,input,out);card.appendChild(row);
+      const d=document.createElement('div');d.className='desc';d.textContent=desc||'';card.appendChild(d);
+      host.appendChild(card);rows.push([key,input,out]);
     }
   }
   document.getElementById('defaults').onclick=()=>{
