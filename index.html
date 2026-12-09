@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v4.1 knight stance + shoulder sweep</title>
+<title>Stickman Physics — v4.2 stance fix + debug panel</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -52,7 +52,7 @@
     <button id="endless">Endless</button>
     <button id="pause">Pause</button>
     <button id="debugbtn">Debug on</button>
-    <span id="ver">v4.1</span>
+    <span id="ver">v4.2</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -99,11 +99,15 @@ const MODES = {
     impulse(){},
     pose(a,dt,s){
       const P=a.pts,nk=P[1],k=0.5;
+      let sx=0,sy=0;
       for(const [i,tx,ty] of [
         [5,nk.x+s*CFG.shield_readyForward,nk.y+CFG.shield_readyHeight],
         [6,nk.x+s*CFG.sword_readyForward,nk.y+CFG.sword_readyRise]]){
-        const p=P[i];p.x+=(tx-p.x)*k;p.y+=(ty-p.y)*k;
+        const p=P[i],dx=(tx-p.x)*k,dy=(ty-p.y)*k;
+        p.x+=dx;p.y+=dy;sx+=dx;sy+=dy;
       }
+      // Cancel the pose's injected velocity into the hip so the body doesn't drift.
+      P[2].px+=sx;P[2].py+=sy;
     }},
   punch: {label:'punch', handRest:6, handK:0, flail:true, projectile:null,
     impulse(a,nx,ny,fired){
@@ -644,18 +648,21 @@ function trackDebug(){
   ];
 }
 function drawDebug(){
-  const x=WORLD.w-162,y=6,w=156,h=152;
+  const w=250,h=124,x=WORLD.w-w-6,y=6;
   ctx.save();
   ctx.fillStyle=dbg.stepFlash>0?'rgba(255,235,200,0.94)':dbg.flash>0?'rgba(255,225,225,0.94)':'rgba(255,255,255,0.9)';
   ctx.fillRect(x,y,w,h);
   ctx.strokeStyle=dbg.stepFlash>0?'#e93':dbg.flash>0?'#c33':'#888';ctx.lineWidth=1;ctx.strokeRect(x,y,w,h);
-  ctx.fillStyle='#222';ctx.font='11px monospace';ctx.textBaseline='top';
-  ctx.fillText('STEP jerk:'+dbg.stepHits+' body:'+dbg.hits,x+6,y+6);
-  ctx.fillText('spike '+dbg.spike,x+6,y+20);
-  let yy=y+38;
-  for(const [k,v,vel] of dbg.rows){
-    ctx.fillText((k+'       ').slice(0,7)+' '+String(v).padStart(4,' ')+'  v'+String(vel).padStart(5,' '),x+6,yy);
-    yy+=14;
+  ctx.fillStyle='#222';ctx.textBaseline='top';
+  ctx.font='bold 10px sans-serif';ctx.fillText('STEP jerk '+dbg.stepHits+'  body '+dbg.hits,x+6,y+5);
+  ctx.font='10px monospace';ctx.fillText('spike '+dbg.spike,x+6,y+18);
+  // Two columns of label+value so every stat fits inside the window.
+  const rows=dbg.rows,col=Math.ceil(rows.length/2),cw=(w-12)/2;
+  for(let i=0;i<rows.length;i++){
+    const [k,v,vel]=rows[i],cx=x+6+(i>=col?cw:0),cy=y+34+(i%col)*11;
+    ctx.fillStyle='#888';ctx.fillText(k,cx,cy);
+    ctx.fillStyle='#222';ctx.fillText(String(v).padStart(4),cx+42,cy);
+    if(vel!==''){ctx.fillStyle='#999';ctx.fillText('v'+String(vel),cx+72,cy);}
   }
   ctx.restore();
 }
