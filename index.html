@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.1 gray gear + swing default 3.5</title>
+<title>Stickman Physics — v5.2 ragdoll lingers 5s on death</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.1</span>
+    <span id="ver">v5.2</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -540,7 +540,7 @@ function step(dt){
   const dir=endless?1:inputDir();joy.value.x=dir;
   if(player&&player.alive&&mode==='alive')moveActor(player,dir,dt);
   for(const a of actors){
-    if(!a.alive||a.ragdoll){integrate(a,true);constrainActor(a);continue;}
+    if(!a.alive||a.ragdoll){if(!a.alive&&a.deadT==null)a.deadT=5;if(a.deadT!=null)a.deadT-=dt;integrate(a,true);constrainActor(a);continue;}
     if(a.kind==='enemy'){
       const t=nearestEnemy(a);
       moveActor(a,brainDir(a,t),dt);
@@ -574,7 +574,7 @@ function step(dt){
   for(const f of floats){f.y+=f.vy*dt;f.life-=dt;}
   floats=floats.filter(f=>f.life>0);
   const cullX=camX+WORLD.w/2-WORLD.w/(2*CFG.viewScale)-80;
-  actors=actors.filter(a=>a.kind==='player'||(a.alive||a.pts[0].y<CFG.groundY+50)&&(!endless||a.pts[2].x>cullX));
+  actors=actors.filter(a=>a.kind==='player'||(a.alive||(a.deadT==null?(a.deadT=5):a.deadT)>0)&&(!endless||a.pts[2].x>cullX));
   if(debugOn&&player)trackDebug();
 }
 
@@ -679,7 +679,7 @@ function draw(){
   ctx.translate(-camX,0); // world space: everything below follows the camera
   const gw=WORLD.w/CFG.viewScale;
   ctx.strokeStyle='#333';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(camX-gw,CFG.groundY);ctx.lineTo(camX+gw,CFG.groundY);ctx.stroke();
-  for(const a of actors)if(a.alive)drawActor(a);
+  for(const a of actors)drawActor(a);
   for(const p of projectiles){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
   for(const f of floats){ctx.save();ctx.globalAlpha=Math.min(1,f.life/0.4);
     ctx.fillStyle='#c22';ctx.font='bold 15px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
