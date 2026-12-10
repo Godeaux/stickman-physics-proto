@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.2 ragdoll lingers 5s on death</title>
+<title>Stickman Physics — v5.3 magician conjure mode</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.2</span>
+    <span id="ver">v5.3</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -97,7 +97,7 @@ const CLASSES = {
   magician: {
     name:'Magician', color:'#111', headRadius:10, lineWidth:6,
     stats:{range:170, attackImpulse:2, cooldown:0.7},
-    modes:['magic','aimed'],
+    modes:['magic','aimed','conjure'],
   },
 };
 
@@ -144,6 +144,9 @@ const MODES = {
       a.pts[6].x += nx*CFG.aimNudge + ny*w;
       a.pts[6].y += ny*CFG.aimNudge - nx*w;
     }},
+  conjure: {label:'conjure', handRest:30, handK:0.05, shoulderK:0.01,
+    projectile:{speed:180,color:'#999',visual:'sword',charge:0.6,spawnY:-26},
+    impulse(){}},
 };
 
 const ENEMIES = {
@@ -484,9 +487,14 @@ function combat(a,target,dt){
     M.impulse(a,nx,ny,true);
     if(M.gear) GEAR[M.gear].start(a,target,d);
     else if(M.projectile){
-      projectiles.push({x:hand.x,y:hand.y,vx:nx*M.projectile.speed,vy:ny*M.projectile.speed,
-        life:1.2,color:M.projectile.color,team:a.kind,target,
-        joint:aimJointFor(target,a)});
+      const P=M.projectile,cj=!!P.visual;
+      projectiles.push({
+        x:cj?a.pts[0].x:hand.x, y:cj?a.pts[0].y+(P.spawnY||0):hand.y,
+        vx:cj?0:nx*P.speed, vy:cj?0:ny*P.speed, speed:P.speed,
+        life:cj?3:1.2,color:P.color,team:a.kind,target,
+        joint:aimJointFor(target,a), visual:P.visual||null,
+        charge:cj?(P.charge||0):0, chargeTotal:cj?(P.charge||0):0,
+        ang:Math.atan2(ny,nx)});
     }else{
       // Judge contact from the hand that actually fired, against any joint.
       const h=a.pts[a.activeHand||6];let hit=false;
@@ -564,6 +572,13 @@ function step(dt){
     }
   }
   for(const p of projectiles){
+    if(p.charge>0){
+      p.charge-=dt;
+      if(p.target&&p.target.alive){const aim=p.target.pts[p.joint]||aimPoint(p.target);
+        p.ang=Math.atan2(aim.y-p.y,aim.x-p.x);}
+      if(p.charge<=0){p.vx=Math.cos(p.ang)*p.speed;p.vy=Math.sin(p.ang)*p.speed;}
+      p.life-=dt;continue;
+    }
     p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
     if(p.target&&p.target.alive){
       const aim=p.target.pts[p.joint]||aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
@@ -680,7 +695,15 @@ function draw(){
   const gw=WORLD.w/CFG.viewScale;
   ctx.strokeStyle='#333';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(camX-gw,CFG.groundY);ctx.lineTo(camX+gw,CFG.groundY);ctx.stroke();
   for(const a of actors)drawActor(a);
-  for(const p of projectiles){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
+  for(const p of projectiles){
+    if(p.visual==='sword'){
+      const s=p.charge>0?1-p.charge/p.chargeTotal:1,L=CFG.sword_bladeLength*s,a=p.ang||0;
+      const tx=p.x+Math.cos(a)*L,ty=p.y+Math.sin(a)*L,nx=-Math.sin(a)*4,ny=Math.cos(a)*4;
+      ctx.strokeStyle=GEAR_COLOR;ctx.lineWidth=3;
+      ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(tx,ty);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(p.x+nx,p.y+ny);ctx.lineTo(p.x-nx,p.y-ny);ctx.stroke();
+    }else{ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
+  }
   for(const f of floats){ctx.save();ctx.globalAlpha=Math.min(1,f.life/0.4);
     ctx.fillStyle='#c22';ctx.font='bold 15px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
     ctx.fillText(f.text,f.x,f.y);ctx.restore();}
