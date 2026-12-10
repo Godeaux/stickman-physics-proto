@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.3 magician conjure mode</title>
+<title>Stickman Physics — v5.4 conjure speed + knockback knobs</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.3</span>
+    <span id="ver">v5.4</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -282,6 +282,7 @@ const CFG={
   aimNudge:0.3, bodyLean:0.2, contactDamage:5, impulseScale:2.5, jerkThreshold:6, punchAlternate:0,
   contactRadius:36, contactSweep:1, damageNumbers:1, // generous, swept hit; floating damage text
   viewScale:1, // render zoom: 1 = normal, lower = smaller on screen (physics unchanged)
+  conjure_speed:180, conjure_knockback:2,
   ...gearDefaults,
 };
 const DEFAULTS={...CFG}; // true defaults, captured before any saved values are loaded
@@ -490,7 +491,7 @@ function combat(a,target,dt){
       const P=M.projectile,cj=!!P.visual;
       projectiles.push({
         x:cj?a.pts[0].x:hand.x, y:cj?a.pts[0].y+(P.spawnY||0):hand.y,
-        vx:cj?0:nx*P.speed, vy:cj?0:ny*P.speed, speed:P.speed,
+        vx:cj?0:nx*P.speed, vy:cj?0:ny*P.speed, speed:cj?CFG.conjure_speed:P.speed,
         life:cj?3:1.2,color:P.color,team:a.kind,target,
         joint:aimJointFor(target,a), visual:P.visual||null,
         charge:cj?(P.charge||0):0, chargeTotal:cj?(P.charge||0):0,
@@ -582,7 +583,10 @@ function step(dt){
     p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
     if(p.target&&p.target.alive){
       const aim=p.target.pts[p.joint]||aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
-      if(d<14){p.target.hp-=5;popDamage(p.x,p.y,5);p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
+      if(d<14){p.target.hp-=5;popDamage(p.x,p.y,5);
+        if(p.visual==='sword'&&CFG.conjure_knockback){const dd=d||1,kx=(aim.x-p.x)/dd,ky=(aim.y-p.y)/dd,kb=CFG.conjure_knockback;
+          for(const q of p.target.pts){q.px-=kx*kb;q.py-=ky*kb;}}
+        p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
     }
   }
   projectiles=projectiles.filter(p=>p.life>0);
@@ -815,6 +819,10 @@ window.addEventListener('resize',()=>{resize();});
     ]],
     ...Object.entries(GEAR).map(([gn,g])=>[gn+' gear',
       Object.entries(g.params).map(([k,[v,min,max,st,desc]])=>[gn+'_'+k,min,max,st,desc])]),
+    ['Conjure',[
+      ['conjure_speed',0,400,10,'Launch speed of the conjured sword projectile.'],
+      ['conjure_knockback',0,12,0.5,'Backward impulse on the enemy hit by a conjured sword.'],
+    ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
   const fmt=v=>Math.round(v*1000)/1000;
