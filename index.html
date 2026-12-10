@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.4 conjure speed + knockback knobs</title>
+<title>Stickman Physics — v5.5 storm mode</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.4</span>
+    <span id="ver">v5.5</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -97,7 +97,7 @@ const CLASSES = {
   magician: {
     name:'Magician', color:'#111', headRadius:10, lineWidth:6,
     stats:{range:170, attackImpulse:2, cooldown:0.7},
-    modes:['magic','aimed','conjure'],
+    modes:['magic','aimed','conjure','storm'],
   },
 };
 
@@ -146,6 +146,9 @@ const MODES = {
     }},
   conjure: {label:'conjure', handRest:30, handK:0.05, shoulderK:0.01,
     projectile:{speed:180,color:'#999',visual:'sword',charge:0.6,spawnY:-26},
+    impulse(){}},
+  storm: {label:'storm', handRest:30, handK:0.05, shoulderK:0.01,
+    projectile:{color:'#aaa',visual:'cloud',spawnY:-34,hover:-50,hoverK:30,hoverD:0.85},
     impulse(){}},
 };
 
@@ -283,6 +286,7 @@ const CFG={
   contactRadius:36, contactSweep:1, damageNumbers:1, // generous, swept hit; floating damage text
   viewScale:1, // render zoom: 1 = normal, lower = smaller on screen (physics unchanged)
   conjure_speed:180, conjure_knockback:2,
+  storm_life:4, storm_interval:0.25, storm_speed:240, storm_knockback:1.5,
   ...gearDefaults,
 };
 const DEFAULTS={...CFG}; // true defaults, captured before any saved values are loaded
@@ -488,13 +492,15 @@ function combat(a,target,dt){
     M.impulse(a,nx,ny,true);
     if(M.gear) GEAR[M.gear].start(a,target,d);
     else if(M.projectile){
-      const P=M.projectile,cj=!!P.visual;
+      const P=M.projectile,cj=!!P.visual,cl=P.visual==='cloud';
       projectiles.push({
         x:cj?a.pts[0].x:hand.x, y:cj?a.pts[0].y+(P.spawnY||0):hand.y,
-        vx:cj?0:nx*P.speed, vy:cj?0:ny*P.speed, speed:cj?CFG.conjure_speed:P.speed,
-        life:cj?3:1.2,color:P.color,team:a.kind,target,
+        vx:cj?0:nx*P.speed, vy:cj?0:ny*P.speed, speed:cl?0:(cj?CFG.conjure_speed:P.speed),
+        life:cl?CFG.storm_life:(cj?3:1.2),color:P.color,team:a.kind,target,
         joint:aimJointFor(target,a), visual:P.visual||null,
         charge:cj?(P.charge||0):0, chargeTotal:cj?(P.charge||0):0,
+        fireT:cl?CFG.storm_interval:0,
+        hover:cl?(P.hover||0):0, hoverK:cl?(P.hoverK||30):0, hoverD:cl?(P.hoverD||0.85):0,
         ang:Math.atan2(ny,nx)});
     }else{
       // Judge contact from the hand that actually fired, against any joint.
@@ -572,7 +578,24 @@ function step(dt){
       if(e&&e.kind==='enemy'){const d=camX+WORLD.w+30-e.pts[2].x;for(const p of e.pts){p.x+=d;p.px+=d;}}
     }
   }
+  const born=[];
   for(const p of projectiles){
+    if(p.visual==='cloud'){
+      p.life-=dt;
+      if(!p.target||!p.target.alive){p.life=0;continue;}
+      const aim=p.target.pts[p.joint]||aimPoint(p.target);
+      const dx=aim.x-p.x,dy=aim.y+p.hover-p.y;
+      p.vx=(p.vx+dx*p.hoverK*dt)*p.hoverD;
+      p.vy=(p.vy+dy*p.hoverK*dt)*p.hoverD;
+      p.x+=p.vx*dt;p.y+=p.vy*dt;
+      p.fireT-=dt;
+      if(p.fireT<=0){p.fireT=CFG.storm_interval;
+        const b=Math.atan2(aim.y-p.y,aim.x-p.x);
+        born.push({x:p.x,y:p.y,vx:Math.cos(b)*CFG.storm_speed,vy:Math.sin(b)*CFG.storm_speed,
+          speed:CFG.storm_speed,life:2,color:'#dde8ff',team:p.team,target:p.target,
+          joint:p.joint,visual:'bolt',ang:b});}
+      continue;
+    }
     if(p.charge>0){
       p.charge-=dt;
       if(p.target&&p.target.alive){const aim=p.target.pts[p.joint]||aimPoint(p.target);
@@ -584,11 +607,13 @@ function step(dt){
     if(p.target&&p.target.alive){
       const aim=p.target.pts[p.joint]||aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
       if(d<14){p.target.hp-=5;popDamage(p.x,p.y,5);
-        if(p.visual==='sword'&&CFG.conjure_knockback){const dd=d||1,kx=(aim.x-p.x)/dd,ky=(aim.y-p.y)/dd,kb=CFG.conjure_knockback;
+        const kb=p.visual==='sword'?CFG.conjure_knockback:p.visual==='bolt'?CFG.storm_knockback:0;
+        if(kb){const dd=d||1,kx=(aim.x-p.x)/dd,ky=(aim.y-p.y)/dd;
           for(const q of p.target.pts){q.px-=kx*kb;q.py-=ky*kb;}}
         p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
     }
   }
+  for(const b of born)projectiles.push(b);
   projectiles=projectiles.filter(p=>p.life>0);
   for(const f of floats){f.y+=f.vy*dt;f.life-=dt;}
   floats=floats.filter(f=>f.life>0);
@@ -706,6 +731,16 @@ function draw(){
       ctx.strokeStyle=GEAR_COLOR;ctx.lineWidth=3;
       ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(tx,ty);ctx.stroke();
       ctx.beginPath();ctx.moveTo(p.x+nx,p.y+ny);ctx.lineTo(p.x-nx,p.y-ny);ctx.stroke();
+    }else if(p.visual==='cloud'){
+      ctx.fillStyle='rgba(170,175,185,0.75)';
+      for(const [ox,oy,r] of [[-14,0,11],[0,-5,14],[14,0,11],[-4,7,12],[8,6,11]]){
+        ctx.beginPath();ctx.ellipse(p.x+ox,p.y+oy,r,r*0.7,0,0,Math.PI*2);ctx.fill();}
+    }else if(p.visual==='bolt'){
+      const a=p.ang||Math.PI/2,L=18,sx=-Math.sin(a),sy=Math.cos(a);
+      ctx.strokeStyle='#dde8ff';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(p.x,p.y);
+      for(let i=1;i<=3;i++){const t=i/3,o=i%2?6:-6;
+        ctx.lineTo(p.x+Math.cos(a)*L*t+sx*o,p.y+Math.sin(a)*L*t+sy*o);}
+      ctx.stroke();
     }else{ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
   }
   for(const f of floats){ctx.save();ctx.globalAlpha=Math.min(1,f.life/0.4);
@@ -822,6 +857,12 @@ window.addEventListener('resize',()=>{resize();});
     ['Conjure',[
       ['conjure_speed',0,400,10,'Launch speed of the conjured sword projectile.'],
       ['conjure_knockback',0,12,0.5,'Backward impulse on the enemy hit by a conjured sword.'],
+    ]],
+    ['Storm',[
+      ['storm_life',0.5,8,0.5,'Seconds the thundercloud stays over the enemy.'],
+      ['storm_interval',0.05,1,0.05,'Seconds between lightning strikes.'],
+      ['storm_speed',0,400,10,'Launch speed of each lightning bolt.'],
+      ['storm_knockback',0,12,0.5,'Backward impulse on the enemy hit by a bolt.'],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
