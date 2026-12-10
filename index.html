@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.5 storm mode</title>
+<title>Stickman Physics — v5.6 storm hover knob + cloud slots</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.5</span>
+    <span id="ver">v5.6</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -148,7 +148,7 @@ const MODES = {
     projectile:{speed:180,color:'#999',visual:'sword',charge:0.6,spawnY:-26},
     impulse(){}},
   storm: {label:'storm', handRest:30, handK:0.05, shoulderK:0.01,
-    projectile:{color:'#aaa',visual:'cloud',spawnY:-34,hover:-50,hoverK:30,hoverD:0.85},
+    projectile:{color:'#aaa',visual:'cloud',spawnY:-34,hoverK:30,hoverD:0.85},
     impulse(){}},
 };
 
@@ -286,7 +286,7 @@ const CFG={
   contactRadius:36, contactSweep:1, damageNumbers:1, // generous, swept hit; floating damage text
   viewScale:1, // render zoom: 1 = normal, lower = smaller on screen (physics unchanged)
   conjure_speed:180, conjure_knockback:2,
-  storm_life:4, storm_interval:0.25, storm_speed:240, storm_knockback:1.5,
+  storm_life:4, storm_interval:0.25, storm_speed:240, storm_knockback:1.5, storm_hover:70,
   ...gearDefaults,
 };
 const DEFAULTS={...CFG}; // true defaults, captured before any saved values are loaded
@@ -493,6 +493,10 @@ function combat(a,target,dt){
     if(M.gear) GEAR[M.gear].start(a,target,d);
     else if(M.projectile){
       const P=M.projectile,cj=!!P.visual,cl=P.visual==='cloud';
+      let slot=0;
+      if(cl){const used=new Set();
+        for(const q of projectiles)if(q.visual==='cloud'&&q.target===target&&q.life>0)used.add(q.slot||0);
+        while(used.has(slot))slot++;}
       projectiles.push({
         x:cj?a.pts[0].x:hand.x, y:cj?a.pts[0].y+(P.spawnY||0):hand.y,
         vx:cj?0:nx*P.speed, vy:cj?0:ny*P.speed, speed:cl?0:(cj?CFG.conjure_speed:P.speed),
@@ -500,8 +504,8 @@ function combat(a,target,dt){
         joint:aimJointFor(target,a), visual:P.visual||null,
         charge:cj?(P.charge||0):0, chargeTotal:cj?(P.charge||0):0,
         fireT:cl?CFG.storm_interval:0,
-        hover:cl?(P.hover||0):0, hoverK:cl?(P.hoverK||30):0, hoverD:cl?(P.hoverD||0.85):0,
-        ang:Math.atan2(ny,nx)});
+        hover:cl?CFG.storm_hover:0, hoverK:cl?(P.hoverK||30):0, hoverD:cl?(P.hoverD||0.85):0,
+        slot:cl?slot:0, ang:Math.atan2(ny,nx)});
     }else{
       // Judge contact from the hand that actually fired, against any joint.
       const h=a.pts[a.activeHand||6];let hit=false;
@@ -584,7 +588,8 @@ function step(dt){
       p.life-=dt;
       if(!p.target||!p.target.alive){p.life=0;continue;}
       const aim=p.target.pts[p.joint]||aimPoint(p.target);
-      const dx=aim.x-p.x,dy=aim.y+p.hover-p.y;
+      const s=p.slot||0,off=s?Math.ceil(s/2)*48*(s%2?1:-1):0;
+      const dx=aim.x+off-p.x,dy=aim.y-p.hover-p.y;
       p.vx=(p.vx+dx*p.hoverK*dt)*p.hoverD;
       p.vy=(p.vy+dy*p.hoverK*dt)*p.hoverD;
       p.x+=p.vx*dt;p.y+=p.vy*dt;
@@ -863,6 +868,7 @@ window.addEventListener('resize',()=>{resize();});
       ['storm_interval',0.05,1,0.05,'Seconds between lightning strikes.'],
       ['storm_speed',0,400,10,'Launch speed of each lightning bolt.'],
       ['storm_knockback',0,12,0.5,'Backward impulse on the enemy hit by a bolt.'],
+      ['storm_hover',20,160,5,'How far above the enemy the thundercloud hovers.'],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
