@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.8 ballistic spawn fix</title>
+<title>Stickman Physics — v5.9 whole-body projectile collision</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.8</span>
+    <span id="ver">v5.9</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -287,6 +287,27 @@ const GEAR={
 function angDiff(to,from){let d=(to-from)%(Math.PI*2);if(d>Math.PI)d-=Math.PI*2;if(d<-Math.PI)d+=Math.PI*2;return d;}
 function ptSegDist(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy||1;
   let t=((px-ax)*dx+(py-ay)*dy)/l2;t=t<0?0:t>1?1:t;return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));}
+function closestOnSeg(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy||1;
+  let t=((px-ax)*dx+(py-ay)*dy)/l2;t=t<0?0:t>1?1:t;
+  const x=ax+t*dx,y=ay+t*dy;return{x,y,d:Math.hypot(px-x,py-y)};}
+// Swept projectile path against every drawn segment plus the head circle.
+// Returns the deepest contact point, or null. Knockback and damage text use it.
+function bodyHit(p,target){
+  const R=(p.r||0)+14,P=target.pts,hr=CLASSES[target.classId].headRadius||10;
+  const sx=p.prevX==null?p.x:p.prevX,sy=p.prevY==null?p.y:p.prevY;
+  const steps=Math.max(1,Math.ceil(Math.hypot(p.x-sx,p.y-sy)/4));
+  let best=null,bs=1e9;
+  for(let s=0;s<=steps;s++){
+    const t=s/steps,x=sx+(p.x-sx)*t,y=sy+(p.y-sy)*t;
+    const hd=Math.hypot(x-P[0].x,y-P[0].y),hs=hd-R-hr;
+    if(hs<bs){bs=hs;const k=hd||1;best={x:P[0].x+(x-P[0].x)/k*hr,y:P[0].y+(y-P[0].y)/k*hr};}
+    for(const [i,j] of target.lines){
+      const c=closestOnSeg(x,y,P[i].x,P[i].y,P[j].x,P[j].y),cs=c.d-R;
+      if(cs<bs){bs=cs;best={x:c.x,y:c.y};}
+    }
+  }
+  return bs<0?best:null;
+}
 const gearDefaults={};
 for(const [gn,g] of Object.entries(GEAR))
   for(const [k,[v]] of Object.entries(g.params))gearDefaults[gn+'_'+k]=v;
@@ -613,6 +634,7 @@ function step(dt){
   }
   const born=[];
   for(const p of projectiles){
+    p.prevX=p.x;p.prevY=p.y; // swept path this frame
     if(p.visual==='cloud'){
       p.life-=dt;
       if(!p.target||!p.target.alive){p.life=0;continue;}
@@ -649,11 +671,11 @@ function step(dt){
     }else{p.x+=p.vx*dt;p.y+=p.vy*dt;}
     p.life-=dt;
     if(p.target&&p.target.alive){
-      const aim=p.target.pts[p.joint]||aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
-      if(d<(p.r||0)+14){const dm=p.dmg||5;p.target.hp-=dm;popDamage(p.x,p.y,dm);
+      const c=bodyHit(p,p.target);
+      if(c){const dm=p.dmg||5;p.target.hp-=dm;popDamage(c.x,c.y,dm);
         const kb=p.visual==='sword'?CFG.conjure_knockback:p.visual==='bolt'?CFG.storm_knockback:p.kb;
-        if(kb){const dd=d||1,kx=(aim.x-p.x)/dd,ky=(aim.y-p.y)/dd;
-          for(const q of p.target.pts){q.px-=kx*kb;q.py-=ky*kb;}}
+        if(kb){const kx=c.x-p.x,ky=c.y-p.y,dd=Math.hypot(kx,ky)||1;
+          for(const q of p.target.pts){q.px-=kx/dd*kb;q.py-=ky/dd*kb;}}
         p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
     }
   }
