@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.7 ballistic cannon + spear</title>
+<title>Stickman Physics — v5.8 ballistic spawn fix</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.7</span>
+    <span id="ver">v5.8</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -525,15 +525,15 @@ function combat(a,target,dt){
         for(const q of projectiles)if(q.visual==='cloud'&&q.target===target&&q.life>0)used.add(q.slot||0);
         while(used.has(slot))slot++;}
       projectiles.push({
-        x:cj?a.pts[0].x:hand.x, y:cj?a.pts[0].y+(P.spawnY||0):hand.y,
-        vx:cj?0:nx*P.speed, vy:cj?0:ny*P.speed, speed:cl?0:(cj?CFG.conjure_speed:P.speed),
+        x:(cj||cl)?a.pts[0].x:hand.x, y:(cj||cl)?a.pts[0].y+(P.spawnY||0):hand.y,
+        vx:(cj||cl)?0:nx*P.speed, vy:(cj||cl)?0:ny*P.speed, speed:cl?0:(cj?CFG.conjure_speed:P.speed),
         life:cl?CFG.storm_life:(bl?3:(cj?3:1.2)),color:P.color,team:a.kind,target,
         joint:aimJointFor(target,a), visual:P.visual||null,
         charge:cj?(P.charge||0):0, chargeTotal:cj?(P.charge||0):0,
         fireT:cl?CFG.storm_interval:0,
         hover:cl?CFG.storm_hover:0, hoverK:cl?(P.hoverK||30):0, hoverD:cl?(P.hoverD||0.85):0,
         slot:cl?slot:0, ang:Math.atan2(ny,nx),
-        grav:P.grav||0, homing:P.homing||0, r:P.r||3,
+        grav:P.grav||0, homing:P.homing||0, r:P.r||0,
         dmg:P.damage||0, kb:P.knockback||0});
     }else{
       // Judge contact from the hand that actually fired, against any joint.
@@ -650,7 +650,7 @@ function step(dt){
     p.life-=dt;
     if(p.target&&p.target.alive){
       const aim=p.target.pts[p.joint]||aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
-      if(d<p.r+14){const dm=p.dmg||5;p.target.hp-=dm;popDamage(p.x,p.y,dm);
+      if(d<(p.r||0)+14){const dm=p.dmg||5;p.target.hp-=dm;popDamage(p.x,p.y,dm);
         const kb=p.visual==='sword'?CFG.conjure_knockback:p.visual==='bolt'?CFG.storm_knockback:p.kb;
         if(kb){const dd=d||1,kx=(aim.x-p.x)/dd,ky=(aim.y-p.y)/dd;
           for(const q of p.target.pts){q.px-=kx*kb;q.py-=ky*kb;}}
