@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.6 storm hover knob + cloud slots</title>
+<title>Stickman Physics — v5.7 ballistic cannon + spear</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.6</span>
+    <span id="ver">v5.7</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -98,6 +98,16 @@ const CLASSES = {
     name:'Magician', color:'#111', headRadius:10, lineWidth:6,
     stats:{range:170, attackImpulse:2, cooldown:0.7},
     modes:['magic','aimed','conjure','storm'],
+  },
+  cannoneer: {
+    name:'Cannoneer', color:'#111', headRadius:10, lineWidth:6,
+    stats:{range:280, attackImpulse:2, cooldown:1.6},
+    modes:['cannon'],
+  },
+  spearman: {
+    name:'Spearman', color:'#111', headRadius:10, lineWidth:6,
+    stats:{range:230, attackImpulse:2, cooldown:0.8},
+    modes:['spear'],
   },
 };
 
@@ -150,6 +160,14 @@ const MODES = {
   storm: {label:'storm', handRest:30, handK:0.05, shoulderK:0.01,
     projectile:{color:'#aaa',visual:'cloud',spawnY:-34,hoverK:30,hoverD:0.85},
     impulse(){}},
+  cannon: {label:'cannon', handRest:30, handK:0.05,
+    projectile:{speed:210,grav:140,color:'#555',visual:'ball',r:9,
+      damage:12,knockback:12,homing:0.03},
+    impulse(a,nx,ny,fired){if(fired){a.pts[2].px+=nx*2;a.pts[2].py+=ny*2;}}},
+  spear: {label:'spear', handRest:30, handK:0.05,
+    projectile:{speed:330,grav:60,color:'#888',visual:'spear',r:6,
+      damage:18,knockback:4,homing:0.05},
+    impulse(a,nx,ny,fired){if(fired){a.pts[2].px+=nx*1;a.pts[2].py+=ny*1;}}},
 };
 
 const ENEMIES = {
@@ -287,6 +305,7 @@ const CFG={
   viewScale:1, // render zoom: 1 = normal, lower = smaller on screen (physics unchanged)
   conjure_speed:180, conjure_knockback:2,
   storm_life:4, storm_interval:0.25, storm_speed:240, storm_knockback:1.5, storm_hover:70,
+  ballistic_grav:1, ballistic_homing:1,
   ...gearDefaults,
 };
 const DEFAULTS={...CFG}; // true defaults, captured before any saved values are loaded
@@ -389,6 +408,23 @@ function integrate(a,isRagdoll){
 }
 
 // Source Y(): distance constraint.
+// Source kb(): swept ground collision. groundAt(x) is where hills would plug in.
+function groundAt(x){return CFG.groundY;}
+function sweepGround(p,bounce,dx,dy){
+  let cx,cy;
+  if(dx==null){dx=p.x-p.px;dy=p.y-p.py;cx=p.px;cy=p.py;}
+  else{cx=p.x;cy=p.y;}
+  const dist=Math.hypot(dx,dy);
+  const n=Math.max(1,Math.floor(dist/(4*SCALE))+1);
+  let sx=dx/n,sy=dy/n,hit=false;
+  for(let k=0;k<n;k++){
+    if(cy+sy>=groundAt(cx)){hit=true;
+      if(bounce){sy=-sy*0.5;sx*=0.5;}else{sy=0;sx=0;}}
+    else cy+=sy;
+    cx+=sx;
+  }
+  p.x=cx;p.y=cy;return hit;
+}
 function constrainActor(a){
   const all=a.bones.concat(a.extra);
   for(const [i,j,len,kA,kB] of all){
@@ -397,17 +433,7 @@ function constrainActor(a){
     A.x-=ux*err*kA;A.y-=uy*err*kA;
     B.x+=ux*err*kB;B.y+=uy*err*kB;
   }
-  // Source kb(): swept ground collision with velocity reflection/damping.
-  for(const p of a.pts){
-    const vx=p.x-p.px,vy=p.y-p.py,dist=Math.hypot(vx,vy);
-    const n=Math.max(1,Math.floor(dist/(4*SCALE))+1);
-    let cx=p.px,cy=p.py,sx=vx/n,sy=vy/n;
-    for(let k=0;k<n;k++){
-      if(cy+sy>=CFG.groundY){sy=-sy*0.5;sx*=0.5;} else cy+=sy;
-      cx+=sx;
-    }
-    p.x=cx;p.y=cy;
-  }
+  for(const p of a.pts)sweepGround(p,true);
 }
 
 function nearestEnemy(a){
@@ -492,7 +518,8 @@ function combat(a,target,dt){
     M.impulse(a,nx,ny,true);
     if(M.gear) GEAR[M.gear].start(a,target,d);
     else if(M.projectile){
-      const P=M.projectile,cj=!!P.visual,cl=P.visual==='cloud';
+      const P=M.projectile,cj=P.visual==='sword',cl=P.visual==='cloud';
+      const bl=!!P.grav;
       let slot=0;
       if(cl){const used=new Set();
         for(const q of projectiles)if(q.visual==='cloud'&&q.target===target&&q.life>0)used.add(q.slot||0);
@@ -500,12 +527,14 @@ function combat(a,target,dt){
       projectiles.push({
         x:cj?a.pts[0].x:hand.x, y:cj?a.pts[0].y+(P.spawnY||0):hand.y,
         vx:cj?0:nx*P.speed, vy:cj?0:ny*P.speed, speed:cl?0:(cj?CFG.conjure_speed:P.speed),
-        life:cl?CFG.storm_life:(cj?3:1.2),color:P.color,team:a.kind,target,
+        life:cl?CFG.storm_life:(bl?3:(cj?3:1.2)),color:P.color,team:a.kind,target,
         joint:aimJointFor(target,a), visual:P.visual||null,
         charge:cj?(P.charge||0):0, chargeTotal:cj?(P.charge||0):0,
         fireT:cl?CFG.storm_interval:0,
         hover:cl?CFG.storm_hover:0, hoverK:cl?(P.hoverK||30):0, hoverD:cl?(P.hoverD||0.85):0,
-        slot:cl?slot:0, ang:Math.atan2(ny,nx)});
+        slot:cl?slot:0, ang:Math.atan2(ny,nx),
+        grav:P.grav||0, homing:P.homing||0, r:P.r||3,
+        dmg:P.damage||0, kb:P.knockback||0});
     }else{
       // Judge contact from the hand that actually fired, against any joint.
       const h=a.pts[a.activeHand||6];let hit=false;
@@ -608,11 +637,21 @@ function step(dt){
       if(p.charge<=0){p.vx=Math.cos(p.ang)*p.speed;p.vy=Math.sin(p.ang)*p.speed;}
       p.life-=dt;continue;
     }
-    p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
+    if(p.grav||p.homing){
+      const hm=p.homing*CFG.ballistic_homing;
+      if(hm&&p.target&&p.target.alive){const aim=p.target.pts[p.joint]||aimPoint(p.target);
+        const hx=aim.x-p.x,hy=aim.y-p.y,hd=Math.hypot(hx,hy)||1;
+        const sp=Math.hypot(p.vx,p.vy)||1;
+        p.vx=p.vx*(1-hm)+(hx/hd)*sp*hm;
+        p.vy=p.vy*(1-hm)+(hy/hd)*sp*hm;}
+      p.vy+=p.grav*CFG.ballistic_grav*dt;
+      if(sweepGround(p,false,p.vx*dt,p.vy*dt)){p.life=0;continue;}
+    }else{p.x+=p.vx*dt;p.y+=p.vy*dt;}
+    p.life-=dt;
     if(p.target&&p.target.alive){
       const aim=p.target.pts[p.joint]||aimPoint(p.target), d=Math.hypot(aim.x-p.x,aim.y-p.y);
-      if(d<14){p.target.hp-=5;popDamage(p.x,p.y,5);
-        const kb=p.visual==='sword'?CFG.conjure_knockback:p.visual==='bolt'?CFG.storm_knockback:0;
+      if(d<p.r+14){const dm=p.dmg||5;p.target.hp-=dm;popDamage(p.x,p.y,dm);
+        const kb=p.visual==='sword'?CFG.conjure_knockback:p.visual==='bolt'?CFG.storm_knockback:p.kb;
         if(kb){const dd=d||1,kx=(aim.x-p.x)/dd,ky=(aim.y-p.y)/dd;
           for(const q of p.target.pts){q.px-=kx*kb;q.py-=ky*kb;}}
         p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
@@ -746,7 +785,14 @@ function draw(){
       for(let i=1;i<=3;i++){const t=i/3,o=i%2?6:-6;
         ctx.lineTo(p.x+Math.cos(a)*L*t+sx*o,p.y+Math.sin(a)*L*t+sy*o);}
       ctx.stroke();
-    }else{ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
+    }else if(p.visual==='ball'){
+      ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,p.r||9,0,Math.PI*2);ctx.fill();
+    }else if(p.visual==='spear'){
+      const a=Math.atan2(p.vy,p.vx),L=p.r*3||18;
+      ctx.strokeStyle=p.color;ctx.lineWidth=3;
+      ctx.beginPath();ctx.moveTo(p.x-Math.cos(a)*L,p.y-Math.sin(a)*L);
+      ctx.lineTo(p.x+Math.cos(a)*L,p.y+Math.sin(a)*L);ctx.stroke();
+    }else{ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,p.r||3,0,Math.PI*2);ctx.fill();}
   }
   for(const f of floats){ctx.save();ctx.globalAlpha=Math.min(1,f.life/0.4);
     ctx.fillStyle='#c22';ctx.font='bold 15px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
@@ -869,6 +915,10 @@ window.addEventListener('resize',()=>{resize();});
       ['storm_speed',0,400,10,'Launch speed of each lightning bolt.'],
       ['storm_knockback',0,12,0.5,'Backward impulse on the enemy hit by a bolt.'],
       ['storm_hover',20,160,5,'How far above the enemy the thundercloud hovers.'],
+    ]],
+    ['Ballistics',[
+      ['ballistic_grav',0,3,0.1,'Multiplier on ballistic gravity.'],
+      ['ballistic_homing',0,3,0.1,'Multiplier on ballistic homing.'],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
