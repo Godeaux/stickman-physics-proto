@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Stickman Physics — v5.9 whole-body projectile collision</title>
+<title>Stickman Physics — v5.10 localized knockback impulse</title>
 <style>
   /* iOS Safari long-press selects text and shows a callout/highlight over the
      whole screen. Disable selection, callout, and tap highlight everywhere. */
@@ -55,7 +55,7 @@
     <button id="dummy">Spawn dummy</button>
     <button id="manual">Manual: off</button>
     <button id="attack">Attack</button>
-    <span id="ver">v5.9</span>
+    <span id="ver">v5.10</span>
     <span id="status">idle</span>
   </div>
   <details id="tune">
@@ -326,7 +326,7 @@ const CFG={
   viewScale:1, // render zoom: 1 = normal, lower = smaller on screen (physics unchanged)
   conjure_speed:180, conjure_knockback:2,
   storm_life:4, storm_interval:0.25, storm_speed:240, storm_knockback:1.5, storm_hover:70,
-  ballistic_grav:1, ballistic_homing:1,
+  ballistic_grav:1, ballistic_homing:1, knockbackRadius:46,
   ...gearDefaults,
 };
 const DEFAULTS={...CFG}; // true defaults, captured before any saved values are loaded
@@ -675,7 +675,10 @@ function step(dt){
       if(c){const dm=p.dmg||5;p.target.hp-=dm;popDamage(c.x,c.y,dm);
         const kb=p.visual==='sword'?CFG.conjure_knockback:p.visual==='bolt'?CFG.storm_knockback:p.kb;
         if(kb){const kx=c.x-p.x,ky=c.y-p.y,dd=Math.hypot(kx,ky)||1;
-          for(const q of p.target.pts){q.px-=kx/dd*kb;q.py-=ky/dd*kb;}}
+          const D=CFG.knockbackRadius||46;
+          for(const q of p.target.pts){
+            const w=Math.max(0,1-Math.hypot(q.x-c.x,q.y-c.y)/D);
+            q.px-=kx/dd*kb*w;q.py-=ky/dd*kb*w;}}
         p.life=0;if(p.target.hp<=0){p.target.alive=false;p.target.ragdoll=true;}}
     }
   }
@@ -941,6 +944,7 @@ window.addEventListener('resize',()=>{resize();});
     ['Ballistics',[
       ['ballistic_grav',0,3,0.1,'Multiplier on ballistic gravity.'],
       ['ballistic_homing',0,3,0.1,'Multiplier on ballistic homing.'],
+      ['knockbackRadius',10,120,2,'How far the localized knockback reaches from the contact point.'],
     ]],
   ];
   const host=document.getElementById('knobs'),initial={},rows=[];
